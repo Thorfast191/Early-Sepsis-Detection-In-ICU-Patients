@@ -223,15 +223,15 @@ def run(force=False):
     means = pd.DataFrame(means)
     per_set["level"] = "test set"
     means["level"] = "mean over splits"
-    pd.concat([means, per_set], ignore_index=True).to_csv(config.STATS_CI_CSV, index=False)
+    utils.save_csv(pd.concat([means, per_set], ignore_index=True), config.STATS_CI_CSV, index=False)
 
     paired = paired_table(replicates, points, delongs, mean_reps)
-    paired.to_csv(config.STATS_PAIRED_CSV, index=False)
+    utils.save_csv(paired, config.STATS_PAIRED_CSV, index=False)
     gaps = gap_table(replicates, points, means, mean_reps)
-    gaps.to_csv(config.STATS_GAP_CSV, index=False)
+    utils.save_csv(gaps, config.STATS_GAP_CSV, index=False)
 
     summary = summary_table(means)
-    summary.to_csv(config.SUMMARY_CSV)
+    utils.save_csv(summary, config.SUMMARY_CSV)
     show_outputs(summary, paired, gaps)
     return summary, paired, gaps
 

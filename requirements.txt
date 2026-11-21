@@ -10,3 +10,5 @@ scipy
 imbalanced-learn
 lime
 torch
+psutil
+nbconvert

@@ -3,13 +3,17 @@ import os
 import time
 
 import numpy as np
+import pandas as pd
 from scipy.stats import loguniform, randint, uniform
 from sklearn.model_selection import RandomizedSearchCV, train_test_split
 
-from data_preprocessing import config, utils
+from tqdm.auto import tqdm
+
+from data_preprocessing import config, storage, utils
 from ml_models import m01_data, m02_default
 
 SUBSAMPLED_SEARCH = ["SVM", "KNN"]
+SEARCH_DIR = os.path.join(config.ML_RESULTS_DIR, "searches")
 SINGLE_THREADED = ["DecisionTree", "AdaBoost", "SVM"]
 
 
@@ -64,10 +68,14 @@ def tune_one(name, sets):
                                 random_state=config.RANDOM_STATE, refit=False, error_score="raise",
                                 # single-threaded models search in parallel; RF, KNN and XGBoost
                                 # already use every core inside each fit
-                                n_jobs=-1 if name in SINGLE_THREADED else None)
+                                n_jobs=config.N_JOBS if name in SINGLE_THREADED else None)
     start = time.time()
     search.fit(X, y)
-    return clean_params(name, search.best_params_), float(search.best_score_), time.time() - start, len(y)
+    return search, time.time() - start, len(y)
+
+
+def search_path(fs, horizon, name):
+    return os.path.join(SEARCH_DIR, f"{fs}_H{horizon}_{name}.csv")
 
 
 def load_best():
@@ -78,34 +86,62 @@ def load_best():
 
 
 def save_best(best):
-    with open(config.ML_BEST_PARAMS_JSON, "w") as f:
-        json.dump(best, f, indent=2)
+    utils.save_json(best, config.ML_BEST_PARAMS_JSON, indent=2)
 
 
 def best_params(fs, horizon):
     return load_best()[fs][str(horizon)]
 
 
+def planned_jobs(feature_sets=None, horizons=None):
+    horizons = config.MODEL_HORIZONS if horizons is None else horizons
+    return [m02_default.job_name(fs, m01_data.MODEL_KEY, h, m, "tuned")
+            for fs in feature_sets or m01_data.FEATURE_SETS for h in horizons
+            for m in m02_default.ML_MODELS + m02_default.ENSEMBLES]
+
+
+def search_status(best, fs, h, name):
+    if name in best.get(fs, {}).get(str(h), {}):
+        return "done"
+    return "partial" if os.path.exists(search_path(fs, h, name) + ".tmp") else "pending"
+
+
 def run(force=False, horizons=None, feature_sets=None):
     horizons = config.MODEL_HORIZONS if horizons is None else horizons
-    best = {} if force else load_best()
-    for fs in feature_sets or m01_data.FEATURE_SETS:
+    feature_sets = feature_sets or m01_data.FEATURE_SETS
+    os.makedirs(SEARCH_DIR, exist_ok=True)
+    best = {} if force or not config.RESUME else load_best()
+    storage.resume_summary("Track A searches", {f"{fs} H{h} {n}": search_status(best, fs, h, n)
+                                                for fs in feature_sets for h in horizons
+                                                for n in m02_default.ML_MODELS})
+    names = planned_jobs(feature_sets, horizons)
+    storage.resume_summary("Track A tuned models", {n: m02_default.job_status(n) for n in names})
+    bar = tqdm(total=len(names) + len(feature_sets) * len(horizons) * len(m02_default.ML_MODELS),
+               desc="Track A searches + tuned", unit="step")
+    for fs in feature_sets:
         for h in horizons:
             sets = m01_data.load_sets(fs, m01_data.MODEL_KEY, h)
             entry = best.setdefault(fs, {}).setdefault(str(h), {})
             for name in m02_default.ML_MODELS:
                 if name not in entry:
-                    params, score, seconds, rows = tune_one(name, sets)
+                    search, seconds, rows = tune_one(name, sets)
+                    # every finished search is saved, so a restart does not redo it
+                    utils.save_csv(pd.DataFrame(search.cv_results_).drop(columns="params"),
+                                   search_path(fs, h, name), index=False)
+                    params, score = clean_params(name, search.best_params_), float(search.best_score_)
                     entry[name] = params
                     entry.setdefault("_search", {})[name] = {"cv_average_precision": score, "seconds": seconds,
                                                              "search_rows": rows}
                     save_best(best)
                     print(f"{fs} H{h} {name}: best CV AUPRC {score:.4f} in {seconds:.0f}s on {rows} rows, {params}")
+                bar.update()
             params = {n: entry[n] for n in m02_default.ML_MODELS}
             for model in m02_default.ML_MODELS + m02_default.ENSEMBLES:
                 # the tuned parameters are refitted on the whole training sample
                 m02_default.run_job(m02_default.job_name(fs, m01_data.MODEL_KEY, h, model, "tuned"), model,
                                     params, None, sets)
+                bar.update()
+    bar.close()
     for fs, by_h in best.items():
         for h, entry in by_h.items():
             print(f"\nbest parameters, {fs}, horizon {h} h:")

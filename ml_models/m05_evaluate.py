@@ -106,8 +106,8 @@ def evaluate(jobs_dir, reports_dir=REPORTS_DIR):
             frames[job.feature_set] = test
             metrics = point_metrics(train, val, test, job._asdict())
             report = classification_report(test["y"], test["p"] >= 0.5, digits=3, zero_division=0)
-            with open(os.path.join(reports_dir, job.name + ".txt"), "w") as f:
-                f.write(f"{job.name}\nclassification report on the test set, threshold 0.5\n\n{report}")
+            utils.save_text(f"{job.name}\nclassification report on the test set, threshold 0.5\n\n{report}",
+                            os.path.join(reports_dir, job.name + ".txt"))
             cm = confusion_matrix(test["y"], test["p"] >= 0.5, labels=[0, 1])
             metrics.update({"tn": cm[0, 0], "fp": cm[0, 1], "fn": cm[1, 0], "tp": cm[1, 1]})
             for metric, value in metrics.items():
@@ -133,6 +133,9 @@ def evaluate(jobs_dir, reports_dir=REPORTS_DIR):
                     rows.append({**dict(zip(group_cols, key)), "feature_set": "NOVEL-BASE",
                                  "metric": name, "value": value})
     results = pd.DataFrame(rows)[JOB_COLS + ["metric", "value"]]
+    # the double-balancing rule: class weights are off whenever a resampler is used
+    results["class_weighting"] = [m02_default.class_weighting(None if r == "none" else r)
+                                  for r in results["resampler"]]
     return results
 
 
@@ -239,12 +242,14 @@ def summary_table(results, horizon):
              ["auroc", "auroc_lo", "auroc_hi", "auprc", "auprc_lo", "auprc_hi", "train_accuracy",
               "test_accuracy", "recall_0.5", "sensitivity_spec90", "val_auprc", "fit_seconds",
               "predict_ms_per_1000_rows", "train_rows", "timeout"])
-    w = w[w["feature_set"].isin(["BASE", "NOVEL"])]
+    w = w[w["feature_set"].isin(["BASE", "NOVEL"])].copy()
+    w["class_weighting"] = [m02_default.class_weighting(None if r == "none" else r) for r in w["resampler"]]
     timeout = w["timeout"].fillna(0) == 1 if "timeout" in w else pd.Series(False, index=w.index)
     for name, metric in [("AUROC [CI]", "auroc"), ("AUPRC [CI]", "auprc")]:
         w[name] = ["timeout" if t else f"{a:.3f} [{l:.3f}, {h:.3f}]"
                    for t, a, l, h in zip(timeout, w[metric], w[f"{metric}_lo"], w[f"{metric}_hi"])]
-    cols = ["feature_set", "variant", "resampler", "model", "train_rows", "AUROC [CI]", "AUPRC [CI]", "val_auprc",
+    cols = ["feature_set", "variant", "resampler", "class_weighting", "model", "train_rows", "AUROC [CI]",
+            "AUPRC [CI]", "val_auprc",
             "train_accuracy", "test_accuracy", "recall_0.5", "sensitivity_spec90", "fit_seconds",
             "predict_ms_per_1000_rows"]
     return w[cols].sort_values(["feature_set", "variant", "resampler", "model"]).round(3)
@@ -252,7 +257,7 @@ def summary_table(results, horizon):
 
 def run(force=False):
     results = evaluate(m02_default.JOBS_DIR)
-    results.to_csv(config.ML_RESULTS_CSV, index=False)
+    utils.save_csv(results, config.ML_RESULTS_CSV, index=False)
     print(f"{len(results)} rows in {os.path.basename(config.ML_RESULTS_CSV)}")
     index = job_index(m02_default.JOBS_DIR)
     for h in sorted(results["horizon"].unique()):

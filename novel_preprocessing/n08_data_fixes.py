@@ -74,7 +74,7 @@ def run(force=False):
     from ablation import a01_make_splits
     a01_make_splits.run()
     tau = tau_table(labels, utils.load(config.P1_PARQUET), p1)
-    tau.to_csv(config.TAU_V2_CSV)
+    utils.save_csv(tau, config.TAU_V2_CSV)
     print("\ntau_v (hours) on S1 seed 42 training patients, v1 rule vs v2 exponential fit:")
     utils.show(tau)
     return p1, p3, p4

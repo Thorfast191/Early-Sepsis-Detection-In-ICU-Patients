@@ -35,6 +35,7 @@ def load_arrays(fs, key, horizon, dev=None):
     """
     dev = dev or device()
     frame = utils.load(m01_data.matrix_path(fs, key))
+    print(f"{fs} {m01_data.key_name(key)} H{horizon}: {len(frame)} rows on device {dev}")
     features = [c for c in frame.columns if not c.startswith("meta_")]
     patients = frame["meta_patient_id"].to_numpy()
     codes = np.r_[0, np.cumsum(patients[1:] != patients[:-1])]
@@ -60,3 +61,8 @@ def gather(arrays, rows, seq_len):
     mask = idx >= arrays["start"][rows][:, None]
     x = arrays["X"][idx.clamp(min=0)] * mask[..., None]
     return x, mask
+
+
+def to_device(arrays, dev):
+    """The same arrays with the feature tensors on another device (for the CPU fallback)."""
+    return {**arrays, "X": arrays["X"].to(dev), "start": arrays["start"].to(dev)}

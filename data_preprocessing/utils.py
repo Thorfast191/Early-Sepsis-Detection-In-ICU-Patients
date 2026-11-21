@@ -3,22 +3,37 @@ import os
 import matplotlib.pyplot as plt
 import pandas as pd
 
-from data_preprocessing import config
+from data_preprocessing import config, storage
 
 
-def load(path):
-    """Read a parquet file into a DataFrame."""
-    return pd.read_parquet(path)
+def load(path, **kwargs):
+    """Read a parquet file into a DataFrame (preprocessed files are checked against the manifest)."""
+    storage.check(path)
+    return pd.read_parquet(path, **kwargs)
 
 
 def save(df, path):
-    """Save a DataFrame as parquet and print its shape."""
-    df.to_parquet(path, index=True)
+    """Save a DataFrame as parquet (atomically), list it in the manifest and print its shape."""
+    storage.save_parquet(df, path)
+    storage.record(path, *df.shape)
     print(f"saved {os.path.basename(path)} with shape {df.shape}")
 
 
+def save_csv(df, path, **kwargs):
+    storage.save_csv(df, path, **kwargs)
+
+
+def save_json(obj, path, **kwargs):
+    storage.save_json(obj, path, **kwargs)
+
+
+def save_text(text, path):
+    storage.save_text(text, path)
+
+
 def is_done(path):
-    """Return True if the checkpoint file already exists."""
+    """Return True if the checkpoint file already exists (and was built with the current settings)."""
+    storage.check(path)
     return os.path.exists(path)
 
 
@@ -159,7 +174,7 @@ def finish_plot(title, xlabel, ylabel, filename):
     else:
         fig.suptitle(title, fontsize=14)
     fig.tight_layout()
-    fig.savefig(os.path.join(config.FIGURES_DIR, filename), dpi=100, bbox_inches="tight")
+    storage.save_figure(fig, os.path.join(config.FIGURES_DIR, filename), dpi=100, bbox_inches="tight")
     plt.show()
     plt.close(fig)
 

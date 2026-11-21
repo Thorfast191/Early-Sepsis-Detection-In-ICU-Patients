@@ -1,4 +1,3 @@
-import json
 import os
 
 import matplotlib.pyplot as plt
@@ -111,8 +110,7 @@ def run(force=False, horizon=None):
         out.append(info)
         print(f"top {TOP} LIME features for {fs}:")
         utils.show(pd.Series(info["top_features"]).to_frame("mean |weight|"))
-    with open(LIME_JSON, "w") as f:
-        json.dump(out, f, indent=2)
+    utils.save_json(out, LIME_JSON, indent=2)
     return out
 
 

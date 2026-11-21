@@ -1,14 +1,14 @@
 import numpy as np
 import pandas as pd
 
-from data_preprocessing import config
+from data_preprocessing import config, utils
 
 KEYS = ["patient_id", "hospital", "ICULOS"]
 
 
 def patient_table():
     """One row per patient: hospital, first ICULOS, first SepsisLabel hour, exclusion flag."""
-    df = pd.read_parquet(config.NODUP_PARQUET, columns=["patient_id", "hospital", "ICULOS", "SepsisLabel"])
+    df = utils.load(config.NODUP_PARQUET, columns=["patient_id", "hospital", "ICULOS", "SepsisLabel"])
     g = df.groupby("patient_id")
     table = pd.DataFrame({
         "hospital": g["hospital"].first(),
@@ -51,7 +51,7 @@ def load_grid(columns, patient_ids=None):
     measured = [c for c in columns if c in config.MEASURED]
     other = [c for c in columns if c not in config.MEASURED and c not in KEYS]
     read_cols = list(dict.fromkeys(KEYS + config.VITALS + measured + other))
-    df = pd.read_parquet(config.NODUP_PARQUET, columns=read_cols)
+    df = utils.load(config.NODUP_PARQUET, columns=read_cols)
     if patient_ids is not None:
         df = df[df["patient_id"].isin(set(patient_ids))]
     df = df.sort_values(["patient_id", "ICULOS"], kind="stable")

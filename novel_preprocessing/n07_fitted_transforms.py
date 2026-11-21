@@ -278,7 +278,7 @@ def run(force=False):
     train = labels["patient_id"].isin(train_ids(key)).to_numpy()
     decay = fit_decay(p1[train], labels.loc[train, "patient_id"], labels.loc[train, "ICULOS"], key)
     table = pd.DataFrame({"tau_hours": decay["tau"], "train_median": decay["median"]})
-    table.to_csv(config.TAU_CSV)
+    utils.save_csv(table, config.TAU_CSV)
     print("time-decay constants tau_v (hours) fitted on S1 seed 42 training patients:")
     utils.show(table.round(3))
     return table

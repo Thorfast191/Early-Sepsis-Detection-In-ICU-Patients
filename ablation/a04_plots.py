@@ -125,7 +125,7 @@ def importances(top=20):
         shares.append(gain / gain.sum())
     # mean share of total gain over all NOVEL XGBoost models (absent feature = 0)
     mean = pd.concat(shares, axis=1).fillna(0).mean(axis=1).sort_values(ascending=False)
-    mean.to_frame("mean_gain_share").to_csv(config.IMPORTANCE_CSV)
+    utils.save_csv(mean.to_frame("mean_gain_share"), config.IMPORTANCE_CSV)
     head = mean.head(top)[::-1]
     plt.figure(figsize=(9, 7))
     plt.barh(head.index, head.values, color="tab:red")

@@ -1,29 +1,82 @@
 #Md Arafat Islam 2111293642
+import glob
 import os
+import sys
+
+if sys.platform == "darwin":
+    # XGBoost must be loaded before torch on a Mac (two OpenMP runtimes; see dl_models/__init__.py)
+    import xgboost  # noqa: F401
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-IN_COLAB = os.path.exists("/content")
+IN_COLAB = "COLAB_RELEASE_TAG" in os.environ or os.path.exists("/content")
 
-if os.environ.get("SEPSIS_DATA_DIR"):
-    PROJECT_DIR = os.environ["SEPSIS_DATA_DIR"]
-elif IN_COLAB:
-    PROJECT_DIR = "/content/drive/MyDrive/early-sepsis-prediction"
-else:
-    # ./data inside the repo, so it works no matter which folder we run from
-    PROJECT_DIR = os.path.join(REPO_DIR, "data")
+# ---- storage: everything lives on Google Drive (Colab, or the Drive app on the Mac) ----
+# set SEPSIS_QUICK_MODE=1 before importing config for a quick run
+QUICK_MODE = os.environ.get("SEPSIS_QUICK_MODE", "0") == "1"
+# bump PREPROCESS_VERSION whenever a preprocessing setting changes: a new folder is built
+PREPROCESS_VERSION = "01"
+RUN_ID = "run_01"
+# RESUME = True: every stage skips the work that already has a finished checkpoint
+RESUME = os.environ.get("SEPSIS_RESUME", "1") == "1"
+# LOCAL_RUN: the Mac (long time limit); off in Colab
+LOCAL_RUN = os.environ.get("SEPSIS_LOCAL_RUN", "0" if IN_COLAB else "1") == "1"
+STORAGE_NAME = "Sepsis Detection"
+DRIVE_ENV = "SEPSIS_DRIVE_ROOT"
 
-RAW_DIR = os.path.join(PROJECT_DIR, "raw")
-PROCESSED_DIR = os.path.join(PROJECT_DIR, "processed")
-FIGURES_DIR = os.path.join(PROJECT_DIR, "figures")
 
-for folder in [RAW_DIR, PROCESSED_DIR, FIGURES_DIR]:
+def find_drive_root():
+    """The Google Drive folder: SEPSIS_DRIVE_ROOT if set, Colab's MyDrive, or the Mac Drive app."""
+    if os.environ.get(DRIVE_ENV):
+        root = os.environ[DRIVE_ENV]
+        if not os.path.isdir(root):
+            raise SystemExit(f"{DRIVE_ENV} is set to {root!r}, but that folder does not exist.")
+        return root
+    if IN_COLAB:
+        root = "/content/drive/MyDrive"
+        if not os.path.isdir(root):
+            raise SystemExit("Google Drive is not mounted. Run first:\n"
+                             "    from google.colab import drive\n    drive.mount('/content/drive')")
+        return root
+    found = sorted(glob.glob(os.path.expanduser("~/Library/CloudStorage/GoogleDrive-*/My Drive")))
+    if len(found) == 1:
+        return found[0]
+    what = "no Google Drive folder" if not found else f"{len(found)} Google Drive folders: {found}"
+    raise SystemExit(
+        f"Found {what} under ~/Library/CloudStorage/GoogleDrive-*/My Drive.\n"
+        f"Set {DRIVE_ENV} to the folder that should hold '{STORAGE_NAME}/', for example:\n"
+        f"    export {DRIVE_ENV}=\"$HOME/Library/CloudStorage/GoogleDrive-you@gmail.com/My Drive\"\n"
+        f"or in a notebook, before importing config:\n"
+        f"    os.environ['{DRIVE_ENV}'] = '/path/to/My Drive'")
+
+
+DRIVE_ROOT = find_drive_root()
+STORAGE_DIR = os.path.join(DRIVE_ROOT, STORAGE_NAME)
+RAW_DIR = os.path.join(STORAGE_DIR, "raw")
+PREPROCESSED_DIR = os.path.join(STORAGE_DIR, f"preprocessed_data_{PREPROCESS_VERSION}")
+MANIFEST_JSON = os.path.join(PREPROCESSED_DIR, "manifest.json")
+# s01-s13 (the faculty pipeline, always on all patients)
+PROCESSED_DIR = os.path.join(PREPROCESSED_DIR, "faculty")
+# quick-mode runs get their own run folders, so they never mix with the full run
+RUN_NAME = RUN_ID + ("_quick" if QUICK_MODE else "")
+TRAINING_DIR = os.path.join(STORAGE_DIR, "training", RUN_NAME)
+RESULTS_DIR = os.path.join(STORAGE_DIR, "results", RUN_NAME)
+FIGURES_DIR = os.path.join(RESULTS_DIR, "figures")
+TRACK_A_DIR = os.path.join(TRAINING_DIR, "track_a")
+TRACK_B_DIR = os.path.join(TRAINING_DIR, "track_b")
+COST_DIR = os.path.join(TRAINING_DIR, "cost_ablation")
+ERROR_DIR = os.path.join(TRAINING_DIR, "error_analysis")
+SPLIT_ABLATION_DIR = os.path.join(TRAINING_DIR, "split_ablation")
+ERROR_RESULTS_DIR = os.path.join(RESULTS_DIR, "error_analysis")
+
+for folder in [RAW_DIR, PROCESSED_DIR, FIGURES_DIR, TRACK_A_DIR, TRACK_B_DIR, COST_DIR, ERROR_DIR,
+               SPLIT_ABLATION_DIR, ERROR_RESULTS_DIR]:
     os.makedirs(folder, exist_ok=True)
 
 # temp folder for the wget fallback download (local disk, not Drive)
 if IN_COLAB:
     TMP_RAW_DIR = "/content/tmp_raw"
 else:
-    TMP_RAW_DIR = os.path.join(PROJECT_DIR, "tmp_raw")
+    TMP_RAW_DIR = os.path.join(REPO_DIR, "data", "tmp_raw")
 
 ZIP_URL = (
     "https://physionet.org/static/published-projects/challenge-2019/"
@@ -62,19 +115,15 @@ MEASURED = VITALS_ALL + LABS
 HORIZONS = [6, 12, 24, 48]
 K_FOLDS = 5
 SPLIT_SEEDS = [42, 43, 44]
-# set the environment variable SEPSIS_QUICK_MODE=1 before importing config for a quick run
-QUICK_MODE = os.environ.get("SEPSIS_QUICK_MODE", "0") == "1"
 QUICK_N_PATIENTS = 4000
 TRANSDUCTIVE_P2 = True
 
-# quick-mode checkpoints live in their own folders so they never mix with the full run
-NOVEL_DIR = os.path.join(PROCESSED_DIR, "quick") if QUICK_MODE else PROCESSED_DIR
-RESULTS_DIR = os.path.join(PROJECT_DIR, "results", "quick") if QUICK_MODE else os.path.join(PROJECT_DIR, "results")
-NOVEL_FIG_PREFIX = "quick/" if QUICK_MODE else ""
-PREDS_DIR = os.path.join(RESULTS_DIR, "preds")
-JOBS_DIR = os.path.join(RESULTS_DIR, "jobs")
+NOVEL_DIR = os.path.join(PREPROCESSED_DIR, "novel_quick" if QUICK_MODE else "novel")
+NOVEL_FIG_PREFIX = ""
+PREDS_DIR = os.path.join(SPLIT_ABLATION_DIR, "preds")
+JOBS_DIR = os.path.join(SPLIT_ABLATION_DIR, "jobs")
 
-for folder in [NOVEL_DIR, RESULTS_DIR, PREDS_DIR, JOBS_DIR, os.path.join(FIGURES_DIR, "quick")]:
+for folder in [NOVEL_DIR, PREDS_DIR, JOBS_DIR]:
     os.makedirs(folder, exist_ok=True)
 
 LABELS_PARQUET = os.path.join(NOVEL_DIR, "novel_labels.parquet")
@@ -142,7 +191,8 @@ ML_SEARCH_ROWS_SVM_KNN = 5_000 if QUICK_MODE else 15_000
 # the full sample
 ML_SVM_ROWS_CAP = 20_000
 # a fit that runs longer than this is stopped and recorded as "timeout"
-ML_FIT_TIMEOUT_MIN = 45
+ML_FIT_TIMEOUT_MIN = 240 if LOCAL_RUN else 45
+N_JOBS = -1
 ML_SEARCH_ITER = 20
 ML_SEARCH_FOLDS = 3
 BLEND_HOLDOUT = 0.20
@@ -158,14 +208,12 @@ MODEL_CROSS_KEYS = [("S4", 42, 0), ("S4", 42, 1)]
 
 MODEL_SPLIT_PARQUET = os.path.join(NOVEL_DIR, "model_split.parquet")
 ML_DIR = os.path.join(NOVEL_DIR, "ml")
-ML_RESULTS_DIR = os.path.join(RESULTS_DIR, "ml")
-DL_RESULTS_DIR = os.path.join(RESULTS_DIR, "dl")
-# DL checkpoints go to Drive in Colab (RESULTS_DIR is on Drive there)
-DL_CKPT_DIR = os.path.join(DL_RESULTS_DIR, "checkpoints")
-ML_MODEL_FIG_PREFIX = NOVEL_FIG_PREFIX + "ml/"
-DL_MODEL_FIG_PREFIX = NOVEL_FIG_PREFIX + "dl/"
-for folder in [ML_DIR, ML_RESULTS_DIR, DL_RESULTS_DIR, DL_CKPT_DIR,
-               os.path.join(ML_RESULTS_DIR, "jobs"), os.path.join(DL_RESULTS_DIR, "jobs"),
+ML_RESULTS_DIR = TRACK_A_DIR
+DL_RESULTS_DIR = TRACK_B_DIR
+DL_CKPT_DIR = os.path.join(TRACK_B_DIR, "checkpoints")
+ML_MODEL_FIG_PREFIX = "ml/"
+DL_MODEL_FIG_PREFIX = "dl/"
+for folder in [ML_DIR, DL_CKPT_DIR, os.path.join(ML_RESULTS_DIR, "jobs"), os.path.join(DL_RESULTS_DIR, "jobs"),
                os.path.join(FIGURES_DIR, ML_MODEL_FIG_PREFIX), os.path.join(FIGURES_DIR, DL_MODEL_FIG_PREFIX)]:
     os.makedirs(folder, exist_ok=True)
 ML_RESULTS_CSV = os.path.join(RESULTS_DIR, "ml_results.csv")
@@ -174,3 +222,29 @@ DL_RESULTS_CSV = os.path.join(RESULTS_DIR, "dl_results.csv")
 DL_BEST_PARAMS_JSON = os.path.join(RESULTS_DIR, "dl_best_params.json")
 MODEL_COMPARE_CSV = os.path.join(RESULTS_DIR, "model_comparison.csv")
 FACULTY_SHAPES_CSV = os.path.join(RESULTS_DIR, "faculty_preprocessing_shapes.csv")
+
+# ---- cost-function ablation: Onset-Aware Cost (cost/) ----
+COST_HORIZONS = [24, 48]
+OAC_BETA = 1.0      # (a) positive rows get weight 1 + beta * d / H
+OAC_MARGIN = 6      # (b) rows with H < d <= H + M get a soft target
+OAC_TAU = 3.0       # (b) soft target exp(-(d - H) / tau)
+FOCAL_GAMMA = 2.0
+# the best recurrent model of the quick Track B run (by validation AUPRC, BASE and NOVEL)
+COST_DL_MODEL = "GRU"
+COST_RESULTS_CSV = os.path.join(RESULTS_DIR, "cost_results.csv")
+
+# ---- error analysis (error_analysis/) ----
+ERROR_N_MODELS = 2
+LEAD_BINS = [(0, 6), (6, 12), (12, 24), (24, 48)]
+LOS_BINS = [0, 24, 48, 96, 168, float("inf")]
+ECE_BINS = 10
+ERROR_BOOTSTRAP = 200 if QUICK_MODE else N_BOOTSTRAP
+E7_ROWS_PER_GROUP = 20 if QUICK_MODE else 100
+
+# settings that change the preprocessed data; their hash is kept in the manifest, and a
+# mismatch stops the run instead of silently reusing stale checkpoints
+FACULTY_KEYS = ["MISSING_THRESHOLD", "RANDOM_STATE", "VITALS"]
+NOVEL_KEYS = ["QUICK_MODE", "QUICK_N_PATIENTS", "VITALS_ALL", "LABS", "HORIZONS", "K_FOLDS", "SPLIT_SEEDS",
+              "TRANSDUCTIVE_P2", "P2_REFERENCE_ROWS", "VARIABLE_SPLITS", "SHARED_SUPPORT_RATIO",
+              "SCREEN_MAX_DOMAIN_AUROC", "SCREEN_SAMPLE_ROWS", "MODEL_TEST_SIZE", "MODEL_VAL_SIZE",
+              "ML_TRAIN_ROWS_CAP", "MODEL_CROSS_KEYS"]

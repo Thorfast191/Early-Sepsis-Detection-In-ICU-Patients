@@ -11,7 +11,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
 
 from ablation import a01_make_splits
-from data_preprocessing import config, utils
+from data_preprocessing import config, storage, utils
 from novel_preprocessing import n07_fitted_transforms as n07
 from novel_preprocessing import n09_site_screening as n09
 from novel_preprocessing.n01_labels import label_col
@@ -288,7 +288,7 @@ def save_screen_table(table, arm, key):
     if len(old):
         old = old[~((old["arm"] == arm) & (old["strategy"] == strategy) & (old["seed"] == seed)
                     & (old["fold"] == fold))]
-    pd.concat([old, table], ignore_index=True).to_csv(config.SCREEN_CSV, index=False)
+    utils.save_csv(pd.concat([old, table], ignore_index=True), config.SCREEN_CSV, index=False)
 
 
 # ---- models ----
@@ -358,8 +358,8 @@ def save_job(name, arm, key, horizon, model, metrics, test, extra):
     strategy, seed, fold = key
     rows = [{"arm": arm, "strategy": strategy, "seed": seed, "fold": fold, "horizon": horizon,
              "model": model, "metric": k, "value": v} for k, v in {**metrics, **extra}.items()]
-    test[["patient_id", "ICULOS", "y", "p"]].to_parquet(os.path.join(config.PREDS_DIR, name + ".parquet"))
-    pd.DataFrame(rows).to_csv(os.path.join(config.JOBS_DIR, name + ".csv"), index=False)
+    storage.save_parquet(test[["patient_id", "ICULOS", "y", "p"]], os.path.join(config.PREDS_DIR, name + ".parquet"))
+    utils.save_csv(pd.DataFrame(rows), os.path.join(config.JOBS_DIR, name + ".csv"), index=False)
 
 
 def collect_results():
@@ -368,7 +368,7 @@ def collect_results():
     if not files:
         return pd.DataFrame()
     results = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
-    results.to_csv(config.RESULTS_CSV, index=False)
+    utils.save_csv(results, config.RESULTS_CSV, index=False)
     return results
 
 
@@ -400,7 +400,7 @@ def run_arm(arm, matrix, data, roles, key):
             extra["rounds"] = rounds
             if arm.startswith("NOVEL"):
                 gain = pd.Series(booster.get_score(importance_type="gain"), name="gain")
-                gain.to_csv(os.path.join(config.JOBS_DIR, name + "_importance.csv"))
+                utils.save_csv(gain, os.path.join(config.JOBS_DIR, name + "_importance.csv"))
         else:
             clf = train_logreg(Xv[train], y[train])
             p_test = clf.predict_proba(Xv[test])[:, 1]

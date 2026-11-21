@@ -18,13 +18,7 @@ This repo currently contains **Part 1: data preprocessing**, split into 13 steps
    `/content`, and install `requirements.txt`.
 3. Run the step sections in order.
 
-All data lives in Drive under `MyDrive/early-sepsis-prediction/`:
-
-```
-raw/         dataset zip (downloaded once)
-processed/   parquet checkpoints of every data step
-figures/     saved plots and the IQR outlier table
-```
+All data lives in Google Drive under `Sepsis Detection/` (see "Storage and resuming" below).
 
 Every data step (1, 2, 3, 4, 12, 13) saves a parquet checkpoint. In a new session a finished
 step loads its checkpoint instead of recomputing, but still shows its tables and plots.
@@ -68,13 +62,57 @@ windows, and compares every model on one table, plus a cross-hospital check of t
 DL models. Both tracks use the same 80/20 patient split (`processed/model_split.parquet`) and the 24-hour
 horizon (`SEPSIS_RUN_H48=1` adds 48 hours). Run notebook 04 before notebook 05.
 
+## Part 6: one notebook for everything
+
+`notebooks/00_full_ablation.ipynb` runs the whole project (faculty preprocessing, novel preprocessing,
+the split ablation, the ML and DL ablations, the cost-function ablation with the Onset-Aware Cost in
+`cost/`, the error analysis E1-E7 in `error_analysis/`, and the cross-hospital summary with the final
+ranking). It works unchanged in VS Code on the Mac and in Colab. Each section has a `RUN_SECTION_X` flag
+and resumes from its checkpoints.
+
+## Storage and resuming
+
+Everything is stored on Google Drive, under `<Drive root>/Sepsis Detection/`:
+
+```
+raw/                            dataset zip
+preprocessed_data_01/           manifest.json (git commit, settings hash, row counts, time)
+  faculty/                      s01-s13 parquet checkpoints
+  novel/  (novel_quick/)        n00-n08 checkpoints, labels, splits, ML/DL feature matrices (ml/)
+training/run_01/  (run_01_quick/)
+  split_ablation/  track_a/  track_b/  cost_ablation/  error_analysis/
+results/run_01/  (run_01_quick/)
+  *.csv  figures/  error_analysis/
+```
+
+The Drive root is `/content/drive/MyDrive` in Colab and `~/Library/CloudStorage/GoogleDrive-*/My Drive`
+on a Mac with the Google Drive app. If that is not found (or there are several), set it yourself:
+
+```
+export SEPSIS_DRIVE_ROOT="$HOME/Library/CloudStorage/GoogleDrive-you@gmail.com/My Drive"
+```
+
+(or `DRIVE_ROOT = "..."` in the first cell of notebook 00). Every file is written to `name.tmp` and then
+renamed, so a half-written or half-synced file is never taken for a finished checkpoint. If a
+preprocessing setting changes, `manifest.json` no longer matches and the run stops: bump
+`PREPROCESS_VERSION` in `config.py` to build a new `preprocessed_data_XX/`. `RUN_ID` names the training
+and results folders, `RESUME = False` redoes everything. Finished ML jobs have a `.done` marker, every
+finished hyperparameter search is saved, and DL models checkpoint every epoch (model, optimizer,
+scheduler, early stopping, RNG states) and continue from the last finished epoch.
+
+Old local checkpoints (`./data`) can be copied into this layout once with
+`python -m data_preprocessing.storage migrate` (only the raw zip and preprocessing checkpoints).
+
 ## Run it locally
 
 ```
 pip install -r requirements.txt
-python -m data_preprocessing.s01_read_data
-python -m data_preprocessing.s02_drop_duplicates
-...
+export SEPSIS_DRIVE_ROOT=".../My Drive"     # only if auto-detection fails
+caffeinate -i jupyter nbconvert --to notebook --execute notebooks/00_full_ablation.ipynb \
+    --output-dir runs --ExecutePreprocessor.timeout=-1
 ```
 
-Locally the data goes to `./data` (gitignored). Set `SEPSIS_DATA_DIR` to use another folder.
+`caffeinate -i` keeps the Mac awake while the command runs (keep it plugged in; closing the lid still
+sleeps a MacBook unless an external display is attached). The checks in `tests/` run with
+`python -m tests.test_causality` and so on. On a Mac, XGBoost is loaded before torch and torch uses one CPU
+thread (`dl_models/__init__.py`), because the two OpenMP runtimes otherwise crash or hang.

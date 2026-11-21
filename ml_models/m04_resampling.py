@@ -2,7 +2,9 @@ import numpy as np
 import pandas as pd
 from imblearn.over_sampling import ADASYN, SMOTE, BorderlineSMOTE
 
-from data_preprocessing import config, utils
+from tqdm.auto import tqdm
+
+from data_preprocessing import config, storage, utils
 from ml_models import m01_data, m02_default, m03_tuned
 
 RESAMPLERS = ["SMOTE", "ADASYN", "BorderlineSMOTE"]
@@ -34,8 +36,18 @@ def check_resample(name, sets):
             "after 0": int((y_res == 0).sum()), "after 1": int((y_res == 1).sum()), "synthetic": len(y_res) - n}
 
 
+def planned_jobs(feature_sets=None, horizons=None):
+    horizons = config.MODEL_HORIZONS if horizons is None else horizons
+    return [m02_default.job_name(fs, m01_data.MODEL_KEY, h, m, "tuned", r)
+            for fs in feature_sets or m01_data.FEATURE_SETS for h in horizons for r in RESAMPLERS
+            for m in m02_default.ML_MODELS + m02_default.ENSEMBLES]
+
+
 def run(force=False, horizons=None, feature_sets=None):
     horizons = config.MODEL_HORIZONS if horizons is None else horizons
+    names = planned_jobs(feature_sets, horizons)
+    storage.resume_summary("Track A resampled models", {n: m02_default.job_status(n) for n in names})
+    bar = tqdm(total=len(names), desc="Track A resampling", unit="job")
     for fs in feature_sets or m01_data.FEATURE_SETS:
         for h in horizons:
             sets = m01_data.load_sets(fs, m01_data.MODEL_KEY, h)
@@ -48,6 +60,8 @@ def run(force=False, horizons=None, feature_sets=None):
                     # so in Stacking/Blending it resamples only each fold's training part
                     name = m02_default.job_name(fs, m01_data.MODEL_KEY, h, model, "tuned", resampler)
                     m02_default.run_job(name, model, params, make_sampler(resampler), sets)
+                    bar.update()
+    bar.close()
 
 
 if __name__ == "__main__":

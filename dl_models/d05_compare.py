@@ -61,7 +61,10 @@ def run_cross_dl(horizon):
 
 def final_table(horizon):
     parts = []
-    for track, path in [("ML", config.ML_RESULTS_CSV), ("DL", config.DL_RESULTS_CSV)]:
+    for track, path in [("ML", config.ML_RESULTS_CSV), ("DL", config.DL_RESULTS_CSV),
+                        ("COST", config.COST_RESULTS_CSV)]:
+        if not utils.is_done(path):
+            continue
         r = pd.read_csv(path)
         r = r[r["horizon"] == horizon]
         r["track"] = track
@@ -84,16 +87,20 @@ def final_table(horizon):
             out[f"NOVEL-BASE {metric.upper()} [CI]"] = f"{d:+.3f} [{lo:+.3f}, {hi:+.3f}]" if not np.isnan(d) else ""
         rows.append(out)
     table = pd.DataFrame(rows)
-    # rank within each split by the mean of the BASE and NOVEL test AUPRC (reporting only)
-    table["rank AUPRC"] = (table[["BASE AUPRC", "NOVEL AUPRC"]].mean(axis=1)
+    # rank within each split by the mean of the BASE and NOVEL test AUPRC (reporting only); rows with
+    # only one feature set (the sequence-length runs use each set's own best recurrent model) get no rank
+    table["rank AUPRC"] = (table[["BASE AUPRC", "NOVEL AUPRC"]].mean(axis=1, skipna=False)
                            .groupby(table["split"]).rank(ascending=False, method="min"))
+    table = table.drop(columns=[c for c in table.columns if c == "class_weighting"])
     order = {"MODEL": 0, "S4_0": 1, "S4_1": 2}
-    table = table.sort_values(["split", "rank AUPRC"], key=lambda s: s.map(order) if s.name == "split" else s)
+    table = table.sort_values(["split", "rank AUPRC"], key=lambda s: s.map(order) if s.name == "split" else s,
+                              na_position="last")
     return table
 
 
 def final_figure(table, horizon):
-    main = table[(table["split"] == "MODEL") & table["variant"].isin(["default", "tuned"])
+    main = table[(table["split"] == "MODEL") & table["track"].isin(["ML", "DL"])
+                 & table["variant"].isin(["default", "tuned"])
                  & (table["resampler"] == "none")].copy()
     main["label"] = main["track"] + " " + main["model"] + " (" + main["variant"] + ")"
     main = main.sort_values("NOVEL AUPRC")
@@ -111,7 +118,7 @@ def final_figure(table, horizon):
         ax.set_ylabel("Model")
         ax.legend()
     utils.finish_plot(f"All ML and DL models, BASE vs NOVEL ({horizon} h horizon, holdout test set)", None, None,
-                      config.NOVEL_FIG_PREFIX + f"d05_model_comparison_H{horizon}.png")
+                      f"d05_model_comparison_H{horizon}.png")
 
 
 def run(force=False, horizon=None):
@@ -119,10 +126,10 @@ def run(force=False, horizon=None):
     run_cross_ml(horizon)
     run_cross_dl(horizon)
     ml = m05_evaluate.evaluate(m02_default.JOBS_DIR)
-    ml.to_csv(config.ML_RESULTS_CSV, index=False)
+    utils.save_csv(ml, config.ML_RESULTS_CSV, index=False)
     d04_ablation.evaluate()
     table = final_table(horizon)
-    table.to_csv(config.MODEL_COMPARE_CSV, index=False)
+    utils.save_csv(table, config.MODEL_COMPARE_CSV, index=False)
     final_figure(table, horizon)
     cols = ["track", "split", "model", "variant", "resampler", "BASE AUROC [CI]", "NOVEL AUROC [CI]",
             "BASE AUPRC [CI]", "NOVEL AUPRC [CI]", "NOVEL-BASE AUPRC [CI]", "NOVEL inference ms / 1000 rows",

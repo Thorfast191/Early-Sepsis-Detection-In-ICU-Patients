@@ -6,7 +6,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import LabelEncoder
 
 from ablation import a01_make_splits, a02_train_eval
-from data_preprocessing import config, utils
+from data_preprocessing import config, storage, utils
 from novel_preprocessing import n07_fitted_transforms as n07
 from novel_preprocessing.n01_labels import label_col
 
@@ -71,8 +71,8 @@ def faculty_base(data, roles, key):
     ids = labels["patient_id"].to_numpy()
     train = roles == "train"
     steps = []
-    raw_rows = len(pd.read_parquet(config.RAW_PARQUET, columns=["ICULOS"]))
-    nodup_rows = len(pd.read_parquet(config.NODUP_PARQUET, columns=["ICULOS"]))
+    raw_rows = len(utils.load(config.RAW_PARQUET, columns=["ICULOS"]))
+    nodup_rows = len(utils.load(config.NODUP_PARQUET, columns=["ICULOS"]))
     steps.append({"step": "raw data (all patients)", "rows": raw_rows, "columns": 43, "missing values": None,
                   "note": ""})
     steps.append({"step": "drop duplicates (s02)", "rows": nodup_rows, "columns": 43, "missing values": None,
@@ -120,7 +120,19 @@ def build(key):
         frame = pd.DataFrame(X, columns=cols, index=labels.index)
         frame = pd.concat([meta, frame], axis=1)
         utils.save(frame, matrix_path(fs, key))
-    for h in config.MODEL_HORIZONS:
+    save_samples(key, labels, roles)
+    return steps
+
+
+def sample_horizons():
+    return sorted(set(config.MODEL_HORIZONS) | set(config.COST_HORIZONS))
+
+
+def save_samples(key, labels, roles):
+    """Stratified ML training sample (ML_TRAIN_ROWS_CAP rows of training patients) per horizon."""
+    for h in sample_horizons():
+        if utils.is_done(sample_path(key, h)):
+            continue
         train_rows = np.nonzero(roles == "train")[0]
         y = labels[label_col(h)].to_numpy()[train_rows]
         n = min(config.ML_TRAIN_ROWS_CAP, len(train_rows))
@@ -129,7 +141,6 @@ def build(key):
         else:
             rows = train_rows
         utils.save(pd.DataFrame({"row": np.sort(rows)}), sample_path(key, h))
-    return steps
 
 
 def load_sets(fs, key, horizon):
@@ -155,8 +166,15 @@ def load_sets(fs, key, horizon):
     return sets
 
 
-def run(force=False, keys=None):
-    labels = utils.load(config.LABELS_PARQUET)
+def planned_files(keys=None):
+    keys = [MODEL_KEY] + config.MODEL_CROSS_KEYS if keys is None else keys
+    return {key: [matrix_path(fs, key) for fs in FEATURE_SETS] + [sample_path(key, h) for h in sample_horizons()]
+            for key in keys}
+
+
+def split_table(labels=None, force=False):
+    """Task 2: make (or load) the 80/20 patient split and show it."""
+    labels = utils.load(config.LABELS_PARQUET) if labels is None else labels
     if not utils.is_done(config.MODEL_SPLIT_PARQUET) or force:
         utils.save(make_model_split(labels), config.MODEL_SPLIT_PARQUET)
     split = utils.load(config.MODEL_SPLIT_PARQUET)
@@ -164,16 +182,38 @@ def run(force=False, keys=None):
         patients=("patient_id", "size"), septic=("ever_septic", "sum"), hospital_A=("hospital", lambda h: (h == "A").sum()))
     print("task 2, holdout split by patient (80/20, then 15% of training patients for validation):")
     utils.show(counts)
+    return counts
 
-    keys = [MODEL_KEY] + config.MODEL_CROSS_KEYS if keys is None else keys
-    for key in keys:
-        paths = [matrix_path(fs, key) for fs in FEATURE_SETS] + [sample_path(key, h) for h in config.MODEL_HORIZONS]
+
+def run(force=False, keys=None):
+    labels = utils.load(config.LABELS_PARQUET)
+    files = planned_files(keys)
+    storage.resume_summary("feature matrices (m01)", {os.path.basename(p): "done" if utils.is_done(p) else "pending"
+                                                      for paths in files.values() for p in paths})
+    split_table(labels, force)
+
+    for key, paths in files.items():
         if all(utils.is_done(p) for p in paths) and not force:
             print("loaded checkpoint:", ", ".join(os.path.basename(p) for p in paths))
             continue
+        if all(utils.is_done(matrix_path(fs, key)) for fs in FEATURE_SETS) and not force:
+            # only a training sample for a new horizon is missing
+            save_samples(key, labels, roles_for(labels, key))
+            continue
         steps = build(key)
         if key == MODEL_KEY:
-            steps.to_csv(config.FACULTY_SHAPES_CSV, index=False)
+            utils.save_csv(steps, config.FACULTY_SHAPES_CSV, index=False)
+    if not utils.is_done(config.FACULTY_SHAPES_CSV):
+        # the matrices came from a checkpoint: rebuild only the task 1 table
+        data = a02_train_eval.load_data()
+        _, steps = faculty_base(data, roles_for(data["labels"], MODEL_KEY), MODEL_KEY)
+        novel = utils.load(matrix_path("NOVEL", MODEL_KEY))
+        n_features = sum(not c.startswith("meta_") for c in novel.columns)
+        steps = pd.concat([steps, pd.DataFrame([{"step": "NOVEL: BASE + P1-P6, P6 decay then mean imputation, scaled",
+                                                 "rows": len(novel), "columns": n_features, "missing values": 0,
+                                                 "note": ""}])], ignore_index=True)
+        utils.save_csv(steps, config.FACULTY_SHAPES_CSV, index=False)
+        del data, novel
     print("\ntask 1, faculty preprocessing, shape after each step:")
     utils.show(pd.read_csv(config.FACULTY_SHAPES_CSV))
     sets = load_sets("BASE", MODEL_KEY, config.PRIMARY_HORIZON)

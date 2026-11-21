@@ -73,7 +73,7 @@ def run(force=False):
     septic = table["ever_septic"]
 
     rates = measurement_rates(grid, septic)
-    rates.to_csv(config.EDA_RATES_CSV)
+    utils.save_csv(rates, config.EDA_RATES_CSV)
     print("measurements per patient-hour:")
     utils.show(rates.round(4))
     labs = rates[rates["kind"] == "lab"]
@@ -83,14 +83,14 @@ def run(force=False):
     print(f"labs, mean rate: septic {labs['septic'].mean():.4f}, non-septic {labs['non-septic'].mean():.4f}")
 
     gaps = measurement_gaps(grid)
-    gaps.to_csv(config.EDA_GAPS_CSV, index=False)
+    utils.save_csv(gaps, config.EDA_GAPS_CSV, index=False)
     median_gap = gaps.pivot(index="variable", columns="hospital", values="median_h").reindex(config.MEASURED)
     median_gap.columns = ["hospital A", "hospital B"]
     print("\nmedian hours between measurements:")
     utils.show(median_gap.round(1))
 
     ks = ks_vitals(grid)
-    ks.to_csv(config.EDA_KS_CSV)
+    utils.save_csv(ks, config.EDA_KS_CSV)
     print("\nKS test hospital A vs B on observed vital values:")
     utils.show(ks.round(4))
 
