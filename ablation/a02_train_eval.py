@@ -168,19 +168,19 @@ def split_roles(labels, key):
     return labels["patient_id"].map(s.set_index("patient_id")["role"]).to_numpy()
 
 
-def fill_and_scale(X, train, ids, key):
-    """Training-median fill and StandardScaler, fitted on training rows, applied in place."""
-    medians = n07.fit_medians(X[train], ids[train], key)
-    n07.apply_medians(X, medians)
+def fill_and_scale(X, train, ids, key, impute="median"):
+    """Training-median (or mean) fill and StandardScaler, fitted on training rows, in place."""
+    fit = n07.fit_means if impute == "mean" else n07.fit_medians
+    n07.apply_medians(X, fit(X[train], ids[train], key))
     scaler = n07.fit_scaler(X[train], ids[train], key)
     n07.apply_scaler(X, scaler)
 
 
-def base_matrix(data, roles, key):
+def base_matrix(data, roles, key, impute="median"):
     """BASE features as one float32 array (rows = labels rows) and their names."""
     ids = data["labels"]["patient_id"].to_numpy()
     X = data["base"].to_numpy(dtype="float32", copy=True)
-    fill_and_scale(X, roles == "train", ids, key)
+    fill_and_scale(X, roles == "train", ids, key, impute)
     return X, list(data["base"].columns)
 
 
@@ -277,7 +277,7 @@ def novel_matrix(data, roles, key, base, transductive, opts=None, arm="NOVEL"):
         X[:, start:start + block.shape[1]] = block.to_numpy(dtype="float32")
         start += block.shape[1]
     del blocks, p2_out, named
-    fill_and_scale(X[:, len(base_cols):], train, ids, key)
+    fill_and_scale(X[:, len(base_cols):], train, ids, key, opts.get("impute", "median"))
     return X, columns
 
 

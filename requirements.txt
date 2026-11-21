@@ -7,3 +7,6 @@ pyarrow
 tqdm
 xgboost
 scipy
+imbalanced-learn
+lime
+torch

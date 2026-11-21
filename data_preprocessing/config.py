@@ -126,3 +126,51 @@ P3_V2_PARQUET = os.path.join(NOVEL_DIR, "novel_p3_baseline_v2.parquet")
 P4_V2_PARQUET = os.path.join(NOVEL_DIR, "novel_p4_scores_v2.parquet")
 SCREEN_CSV = os.path.join(RESULTS_DIR, "v2_screening_domain_auroc.csv")
 TAU_V2_CSV = os.path.join(RESULTS_DIR, "v2_tau_values.csv")
+
+# ---- model ablation for the course assignment (ml_models/ and dl_models/) ----
+PRIMARY_HORIZON = 24
+# set SEPSIS_RUN_H48=1 to also run the 48-hour horizon
+RUN_H48 = os.environ.get("SEPSIS_RUN_H48", "0") == "1"
+MODEL_HORIZONS = [PRIMARY_HORIZON] + ([48] if RUN_H48 else [])
+MODEL_TEST_SIZE = 0.20
+MODEL_VAL_SIZE = 0.15
+# quick mode uses smaller samples so the whole track runs on a laptop
+ML_TRAIN_ROWS_CAP = 10_000 if QUICK_MODE else 50_000
+ML_SEARCH_ROWS_SVM_KNN = 5_000 if QUICK_MODE else 15_000
+# the standalone SVM trains on a smaller stratified part of the training sample (its fit time
+# grows faster than linearly); every other model, including the SVM inside the ensembles, keeps
+# the full sample
+ML_SVM_ROWS_CAP = 20_000
+# a fit that runs longer than this is stopped and recorded as "timeout"
+ML_FIT_TIMEOUT_MIN = 45
+ML_SEARCH_ITER = 20
+ML_SEARCH_FOLDS = 3
+BLEND_HOLDOUT = 0.20
+LIME_AGGREGATE_ROWS = 200
+SEQ_LEN = 24
+DL_SEQ_LENS = [12, 24, 48]
+DL_MAX_EPOCHS = 30
+DL_PATIENCE = 5
+DL_BATCH = 1024
+DL_TUNE_TRIALS = 10
+# cross-hospital check for the best 2 ML and best 2 DL models (the S4 splits)
+MODEL_CROSS_KEYS = [("S4", 42, 0), ("S4", 42, 1)]
+
+MODEL_SPLIT_PARQUET = os.path.join(NOVEL_DIR, "model_split.parquet")
+ML_DIR = os.path.join(NOVEL_DIR, "ml")
+ML_RESULTS_DIR = os.path.join(RESULTS_DIR, "ml")
+DL_RESULTS_DIR = os.path.join(RESULTS_DIR, "dl")
+# DL checkpoints go to Drive in Colab (RESULTS_DIR is on Drive there)
+DL_CKPT_DIR = os.path.join(DL_RESULTS_DIR, "checkpoints")
+ML_MODEL_FIG_PREFIX = NOVEL_FIG_PREFIX + "ml/"
+DL_MODEL_FIG_PREFIX = NOVEL_FIG_PREFIX + "dl/"
+for folder in [ML_DIR, ML_RESULTS_DIR, DL_RESULTS_DIR, DL_CKPT_DIR,
+               os.path.join(ML_RESULTS_DIR, "jobs"), os.path.join(DL_RESULTS_DIR, "jobs"),
+               os.path.join(FIGURES_DIR, ML_MODEL_FIG_PREFIX), os.path.join(FIGURES_DIR, DL_MODEL_FIG_PREFIX)]:
+    os.makedirs(folder, exist_ok=True)
+ML_RESULTS_CSV = os.path.join(RESULTS_DIR, "ml_results.csv")
+ML_BEST_PARAMS_JSON = os.path.join(RESULTS_DIR, "ml_best_params.json")
+DL_RESULTS_CSV = os.path.join(RESULTS_DIR, "dl_results.csv")
+DL_BEST_PARAMS_JSON = os.path.join(RESULTS_DIR, "dl_best_params.json")
+MODEL_COMPARE_CSV = os.path.join(RESULTS_DIR, "model_comparison.csv")
+FACULTY_SHAPES_CSV = os.path.join(RESULTS_DIR, "faculty_preprocessing_shapes.csv")

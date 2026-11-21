@@ -39,6 +39,9 @@ def load_splits():
 
 def train_ids(key):
     strategy, seed, fold = key
+    if strategy == "MODEL":
+        s = utils.load(config.MODEL_SPLIT_PARQUET)
+        return set(s.loc[s["role"] == "train", "patient_id"])
     s = load_splits()
     s = s[(s["strategy"] == strategy) & (s["seed"] == seed) & (s["fold"] == fold)]
     return set(s.loc[s["role"] == "train", "patient_id"])
@@ -63,6 +66,15 @@ def fit_medians(X, patient_ids, key):
         # column by column: nanmedian on the whole array would copy it once more
         medians = np.array([np.nanmedian(X[:, j]) for j in range(X.shape[1])])
     return np.nan_to_num(medians, nan=0.0)
+
+
+def fit_means(X, patient_ids, key):
+    """Column means of the training rows (X is a float array); used by the faculty track."""
+    assert_train_only(patient_ids, key, "means")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        means = np.array([np.nanmean(X[:, j]) for j in range(X.shape[1])])
+    return np.nan_to_num(means, nan=0.0)
 
 
 def apply_medians(X, medians):

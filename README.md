@@ -57,6 +57,17 @@ fixes and an exponential tau fit (notebook 02 step 8), a shared-support rule and
 site-invariance screening, leave-one-group-out arms and arms without ICULOS. v2 arms run on S1 seed 42
 and both S4 directions.
 
+## Part 4 and 5: model ablation (assignment)
+
+`ml_models/` (notebook 04, sections numbered by the assignment tasks 1 to 8) trains Decision Tree,
+Random Forest, KNN, SVM, AdaBoost, XGBoost, Stacking and Blending on BASE (faculty preprocessing: mean
+imputation, scaling, encoding) and NOVEL features, default and tuned (RandomizedSearchCV with patient
+folds), with SMOTE / ADASYN / BorderlineSMOTE, LIME explanations and patient-bootstrap CIs.
+`dl_models/` (notebook 05) trains an MLP, GRU, LSTM, TCN and a small Transformer on causal 24-hour
+windows, and compares every model on one table, plus a cross-hospital check of the best 2 ML and best 2
+DL models. Both tracks use the same 80/20 patient split (`processed/model_split.parquet`) and the 24-hour
+horizon (`SEPSIS_RUN_H48=1` adds 48 hours). Run notebook 04 before notebook 05.
+
 ## Run it locally
 
 ```
