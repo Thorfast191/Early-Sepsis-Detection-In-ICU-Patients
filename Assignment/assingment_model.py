@@ -1,3 +1,4 @@
+import os
 import numpy as np
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.impute import SimpleImputer
@@ -11,7 +12,6 @@ def adjust_for_label_shift(
     target_prior: float = 0.5,
     tau: float = 1.0,
 ) -> np.ndarray:
-
     eps = 1e-6
     p = np.clip(probs, eps, 1.0 - eps)
     pi_tr = np.clip(train_prior, eps, 1.0 - eps)
@@ -23,11 +23,18 @@ def adjust_for_label_shift(
 
 
 class TabICLDistPFNClassifier(BaseEstimator, ClassifierMixin):
-
-    def __init__(self, use_distpfn: bool = True, target_prior: float = 0.5, tau: float = 1.0, **tabicl_kwargs):
+    def __init__(
+        self,
+        use_distpfn: bool = True,
+        target_prior: float = 0.5,
+        tau: float = 1.0,
+        predict_batch_size: int = 5000,
+        **tabicl_kwargs,
+    ):
         self.use_distpfn = use_distpfn
         self.target_prior = target_prior
         self.tau = tau
+        self.predict_batch_size = predict_batch_size
         self.tabicl_kwargs = tabicl_kwargs
         self.model_ = None
         self.train_prior_ = None
@@ -43,7 +50,14 @@ class TabICLDistPFNClassifier(BaseEstimator, ClassifierMixin):
         return self
 
     def predict_proba(self, X):
-        probs = self.model_.predict_proba(X)
+        chunks = []
+        n = len(X)
+        for start in range(0, n, self.predict_batch_size):
+            end = min(start + self.predict_batch_size, n)
+            X_chunk = X.iloc[start:end] if hasattr(X, "iloc") else X[start:end]
+            chunks.append(self.model_.predict_proba(X_chunk))
+        probs = np.vstack(chunks)
+
         if not self.use_distpfn:
             return probs
 
@@ -60,11 +74,17 @@ class TabICLDistPFNClassifier(BaseEstimator, ClassifierMixin):
 
 
 def make_tabicl_model(use_distpfn: bool = False, target_prior: float = 0.5, tau: float = 1.0, **kwargs):
+    os.makedirs("/tmp/tabicl_offload", exist_ok=True)
+    defaults = dict(
+        n_estimators=4,
+        disk_offload_dir="/tmp/tabicl_offload",
+    )
+    defaults.update(kwargs)
     return TabICLDistPFNClassifier(
         use_distpfn=use_distpfn,
         target_prior=target_prior,
         tau=tau,
-        **kwargs,
+        **defaults,
     )
 
 
@@ -79,7 +99,6 @@ def make_xrfm_model(**kwargs):
 
 
 def get_2026_models(include_distpfn: bool = True) -> dict:
-
     models = {
         "TabICLv2": make_tabicl_model(use_distpfn=False),
         "xRFM": make_xrfm_model(),
