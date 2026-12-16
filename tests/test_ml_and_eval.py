@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from src.data import preprocess as pp_mod
-from src.evaluate import compute_prediction_utility, evaluate_predictions
+from src.evaluate import compute_prediction_utility
 from src.models.ml_models import ML_MODEL_NAMES
 from src.models.novel_model import fit_predict_novel
 from src.train import load_all_checkpoints, run_experiments

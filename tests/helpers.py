@@ -25,7 +25,6 @@ def make_synthetic_icu(
     """
     rng = np.random.default_rng(seed)
     cfg = load_config(allow_local_fallback=True)
-    vitals_all = cfg["data"]["vitals_all"]
     labs = cfg["data"]["labs"]
 
     frames = []
