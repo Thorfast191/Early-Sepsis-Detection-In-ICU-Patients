@@ -22,26 +22,20 @@ src/
   train.py                   Checkpointed/resumable training orchestrator
   evaluate.py                Metrics, 95% patient-bootstrap CIs, PhysioNet 6h utility, tables & figures
   utils.py                   Config loader, Drive path resolution, atomic I/O, seeding
-notebooks/                   Thin Colab-ready notebooks calling src/ (run in order 01 -> 05)
+notebooks/                   Single Colab-ready notebook (`run_pipeline.ipynb`) calling src/
 tests/                       Leakage, causality, split, ML, DL, 2026 tabular, and ablation tests
 results/                     Final small CSV tables and publication figures only
 ```
 
 Raw data, processed parquets, checkpoints, and saved predictions live on Google Drive under `Sepsis Detection/` (never committed to git).
 
-## How to Run in Google Colab (in order)
+## How to Run in Google Colab
 
-Every notebook mounts Google Drive, clones or pulls this repository, installs `requirements.txt`, and resumes automatically from saved checkpoints after any disconnect. Set `QUICK_MODE = True` at the top of any notebook to test on a 4,000-patient subset first.
+Open **`notebooks/run_pipeline.ipynb`** in Google Colab and run its cells top to bottom. It mounts Google Drive, clones or pulls this repository, installs `requirements.txt`, loads `configs/config.yaml`, and sequentially calls `src/data/preprocess.py`, `src/train.py`, and `src/evaluate.py`:
 
-1. **`notebooks/01_preprocessing.ipynb`** — Builds the 4 processed outputs on Drive:
-   - `features_base.parquet`
-   - `features_full.parquet`
-   - `splits.json`
-   - `preprocessing_report.md`
-2. **`notebooks/02_ml_models.ipynb`** — Trains Decision Tree, Random Forest, XGBoost, and Stacking across holdout, base-vs-full, cross-hospital (with/without `ICULOS`), and 5-fold CV.
-3. **`notebooks/03_dl_models.ipynb`** — Trains causal GRU and TCN on GPU with per-epoch checkpointing.
-4. **`notebooks/04_tabicl_xrfm.ipynb`** — Runs official TabICLv2 (`tabicl==2.2.1`) + DistPFN and xRFM (`xrfm==0.4.5`) on GPU.
-5. **`notebooks/05_ablation_results.ipynb`** — Rebuilds the 4 ablation CSV tables and ROC/PR/heatmap/SHAP figures in `results/` from saved predictions without retraining.
+- **Preprocessing** (`FORCE_PREPROCESS = False` by default): builds `features_base.parquet`, `features_full.parquet`, `splits.json`, and `preprocessing_report.md` on Drive, or skips automatically if they already exist.
+- **Training** (`src/train.py`): runs all 8 models (Decision Tree, Random Forest, XGBoost, Stacking, GRU, TCN, TabICLv2 + DistPFN, xRFM) across holdout, base-vs-full, cross-hospital (with/without `ICULOS`), and 5-fold CV, resuming automatically from saved Drive checkpoints.
+- **Evaluation** (`src/evaluate.py`): rebuilds the 4 ablation CSV tables and ROC/PR/heatmap/SHAP figures in `results/`.
 
 ## Running Tests & Notebook Hygiene Locally
 

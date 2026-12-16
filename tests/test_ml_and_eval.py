@@ -19,8 +19,10 @@ class TestMLAndEvaluation(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls._tmpdir = tempfile.TemporaryDirectory()
-        cls.cfg = load_config(quick_mode=True, storage_root=cls._tmpdir.name)
-        cls.cfg["evaluation"]["quick_n_bootstrap"] = 50
+        cls.cfg = load_config(storage_root=cls._tmpdir.name)
+        cls.cfg["evaluation"]["n_bootstrap"] = 50
+        cls.cfg["models"]["random_forest"]["n_estimators"] = 30
+        cls.cfg["models"]["xgboost"]["n_estimators"] = 100
         cls.raw_df = make_synthetic_icu(n_patients=80, seed=42)
         pp_mod.run_preprocessing(cls.cfg, raw_df=cls.raw_df, force=True)
 

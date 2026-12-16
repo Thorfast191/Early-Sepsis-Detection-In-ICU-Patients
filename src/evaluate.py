@@ -220,10 +220,7 @@ def evaluate_predictions(
     Thresholds are chosen strictly on val_df (never on test_df).
     """
     target_spec = float(cfg["evaluation"]["target_specificity"])
-    is_quick = bool(cfg["project"]["quick_mode"])
-    n_boot = int(
-        cfg["evaluation"]["quick_n_bootstrap"] if is_quick else cfg["evaluation"]["n_bootstrap"]
-    )
+    n_boot = int(cfg["evaluation"]["n_bootstrap"])
     seed = int(cfg["project"]["seed"])
 
     y_val = val_df["y"].to_numpy(dtype=int)

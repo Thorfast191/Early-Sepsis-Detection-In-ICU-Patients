@@ -90,7 +90,6 @@ def find_drive_root(allow_local_fallback: bool = False) -> Path:
 
 def load_config(
     config_path: Optional[str | Path] = None,
-    quick_mode: Optional[bool] = None,
     storage_root: Optional[str | Path] = None,
     allow_local_fallback: bool = False,
 ) -> Dict[str, Any]:
@@ -98,15 +97,6 @@ def load_config(
     path = Path(config_path) if config_path else DEFAULT_CONFIG_PATH
     with open(path, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
-
-    # Environment variable or explicit arg overrides quick_mode
-    if quick_mode is None and "SEPSIS_QUICK_MODE" in os.environ:
-        quick_mode = os.environ["SEPSIS_QUICK_MODE"] == "1"
-    if quick_mode is not None:
-        cfg["project"]["quick_mode"] = bool(quick_mode)
-
-    is_quick = bool(cfg["project"]["quick_mode"])
-    suffix = "_quick" if is_quick else ""
 
     if storage_root is not None:
         base_storage = Path(storage_root)
@@ -119,11 +109,11 @@ def load_config(
         "repo_dir": str(REPO_DIR),
         "storage_dir": str(base_storage),
         "raw_zip": str(base_storage / paths["raw_zip"]),
-        "processed_dir": str(base_storage / f"{paths['processed_dir']}{suffix}"),
-        "checkpoints_dir": str(base_storage / f"{paths['checkpoints_dir']}{suffix}"),
-        "predictions_dir": str(base_storage / f"{paths['predictions_dir']}{suffix}"),
+        "processed_dir": str(base_storage / paths["processed_dir"]),
+        "checkpoints_dir": str(base_storage / paths["checkpoints_dir"]),
+        "predictions_dir": str(base_storage / paths["predictions_dir"]),
         "results_dir": str(REPO_DIR / paths["results_dir"]),
-        "drive_results_dir": str(base_storage / f"{paths['results_dir']}{suffix}"),
+        "drive_results_dir": str(base_storage / paths["results_dir"]),
     }
     cfg["resolved_paths"] = resolved
     return cfg

@@ -81,8 +81,7 @@ def fit_predict_tabicl(
     """Fit official TabICLv2 on a stratified context and apply DistPFN calibration."""
     hp = cfg["models"]["tabicl"]
     seed = int(cfg["project"]["seed"])
-    is_quick = bool(cfg["project"]["quick_mode"])
-    max_ctx = int(hp["quick_max_context_rows"] if is_quick else hp["max_context_rows"])
+    max_ctx = int(hp["max_context_rows"])
     batch_rows = int(hp["predict_batch_rows"])
     use_distpfn = bool(hp["use_distpfn"])
 

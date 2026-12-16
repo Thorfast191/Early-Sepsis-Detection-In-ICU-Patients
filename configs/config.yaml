@@ -5,8 +5,6 @@ project:
   repo_url: "https://github.com/Thorfast191/Early-Sepsis-Detection-In-ICU-Patients.git"
   drive_folder: "Sepsis Detection"
   seed: 42
-  quick_mode: false
-  quick_n_patients: 4000
 
 paths:
   # Resolved relative to <drive_root>/<drive_folder>/ (override via SEPSIS_DRIVE_ROOT env var)
@@ -78,7 +76,6 @@ splits:
 evaluation:
   target_specificity: 0.80
   n_bootstrap: 1000
-  quick_n_bootstrap: 200
 
 models:
   decision_tree:
@@ -136,7 +133,6 @@ models:
     checkpoint_version: "tabicl-classifier-v2-20260212.ckpt"
     n_estimators: 8
     max_context_rows: 10000
-    quick_max_context_rows: 2000
     predict_batch_rows: 4096
     use_distpfn: true
 
@@ -146,6 +142,4 @@ models:
     max_leaf_size: 60000
     n_trees: 1
     max_train_rows: 50000
-    quick_max_train_rows: 5000
     max_val_rows: 15000
-    quick_max_val_rows: 2000

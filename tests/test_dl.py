@@ -23,8 +23,10 @@ class TestCausalDLModels(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls._tmpdir = tempfile.TemporaryDirectory()
-        cls.cfg = load_config(quick_mode=True, storage_root=cls._tmpdir.name)
-        cls.cfg["evaluation"]["quick_n_bootstrap"] = 40
+        cls.cfg = load_config(storage_root=cls._tmpdir.name)
+        cls.cfg["evaluation"]["n_bootstrap"] = 40
+        cls.cfg["models"]["gru"]["max_epochs"] = 3
+        cls.cfg["models"]["tcn"]["max_epochs"] = 3
         cls.raw_df = make_synthetic_icu(n_patients=60, seed=99)
         pp_mod.run_preprocessing(cls.cfg, raw_df=cls.raw_df, force=True)
 

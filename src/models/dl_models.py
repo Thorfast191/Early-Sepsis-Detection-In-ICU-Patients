@@ -192,7 +192,7 @@ def fit_predict_dl(
     hp = cfg["models"][model_name]
     seq_len = int(hp["seq_len"])
     batch_size = int(hp["batch_size"])
-    max_epochs = min(4, int(hp["max_epochs"])) if cfg["project"]["quick_mode"] else int(hp["max_epochs"])
+    max_epochs = int(hp["max_epochs"])
     patience = int(hp["patience"])
 
     dev = device if device is not None else select_device()

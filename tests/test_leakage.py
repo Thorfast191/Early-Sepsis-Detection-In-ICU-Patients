@@ -19,7 +19,7 @@ class TestPreprocessingAndLeakage(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls._tmpdir = tempfile.TemporaryDirectory()
-        cls.cfg = load_config(quick_mode=True, storage_root=cls._tmpdir.name)
+        cls.cfg = load_config(storage_root=cls._tmpdir.name)
         cls.raw_df = make_synthetic_icu(n_patients=80, seed=42)
         cls.outputs = pp_mod.run_preprocessing(cls.cfg, raw_df=cls.raw_df, force=True)
         cls.base_df = pd.read_parquet(cls.outputs["features_base"])

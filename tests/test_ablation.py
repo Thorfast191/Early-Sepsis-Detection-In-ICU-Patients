@@ -16,9 +16,10 @@ class TestAblationTablesAndFigures(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls._tmpdir = tempfile.TemporaryDirectory()
-        cls.cfg = load_config(quick_mode=True, storage_root=cls._tmpdir.name)
+        cls.cfg = load_config(storage_root=cls._tmpdir.name)
         cls.cfg["resolved_paths"]["results_dir"] = str(Path(cls._tmpdir.name) / "repo_results")
-        cls.cfg["evaluation"]["quick_n_bootstrap"] = 30
+        cls.cfg["evaluation"]["n_bootstrap"] = 30
+        cls.cfg["models"]["xgboost"]["n_estimators"] = 100
         cls.raw_df = make_synthetic_icu(n_patients=60, seed=55)
         pp_mod.run_preprocessing(cls.cfg, raw_df=cls.raw_df, force=True)
 
@@ -99,13 +100,7 @@ class TestAblationTablesAndFigures(unittest.TestCase):
         notebooks = sorted(nb_dir.glob("*.ipynb"))
         self.assertEqual(
             [p.name for p in notebooks],
-            [
-                "01_preprocessing.ipynb",
-                "02_ml_models.ipynb",
-                "03_dl_models.ipynb",
-                "04_tabicl_xrfm.ipynb",
-                "05_ablation_results.ipynb",
-            ],
+            ["run_pipeline.ipynb"],
         )
         for nb_path in notebooks:
             nb = json.loads(nb_path.read_text(encoding="utf-8"))

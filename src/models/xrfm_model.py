@@ -45,10 +45,8 @@ def fit_predict_xrfm(
     """Fit official xRFM on train + val and return validation & test probabilities."""
     hp = cfg["models"]["xrfm"]
     seed = int(cfg["project"]["seed"])
-    is_quick = bool(cfg["project"]["quick_mode"])
-
-    max_tr = int(hp["quick_max_train_rows"] if is_quick else hp["max_train_rows"])
-    max_va = int(hp["quick_max_val_rows"] if is_quick else hp["max_val_rows"])
+    max_tr = int(hp["max_train_rows"])
+    max_va = int(hp["max_val_rows"])
 
     X_tr, y_tr = _stratified_cap(X_train, y_train, max_tr, seed)
     X_va_fit, y_va_fit = _stratified_cap(X_val, y_val, max_va, seed)

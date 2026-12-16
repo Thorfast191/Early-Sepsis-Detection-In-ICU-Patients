@@ -57,7 +57,7 @@ def _fit_decision_tree(X_tr: np.ndarray, y_tr: np.ndarray, cfg: Dict[str, Any]):
 
 def _fit_random_forest(X_tr: np.ndarray, y_tr: np.ndarray, cfg: Dict[str, Any]):
     hp = cfg["models"]["random_forest"]
-    n_est = min(50, int(hp["n_estimators"])) if cfg["project"]["quick_mode"] else int(hp["n_estimators"])
+    n_est = int(hp["n_estimators"])
     model = RandomForestClassifier(
         n_estimators=n_est,
         max_depth=int(hp["max_depth"]),
@@ -78,7 +78,7 @@ def _fit_xgboost(
     cfg: Dict[str, Any],
 ) -> xgb.XGBClassifier:
     hp = cfg["models"]["xgboost"]
-    n_est = min(200, int(hp["n_estimators"])) if cfg["project"]["quick_mode"] else int(hp["n_estimators"])
+    n_est = int(hp["n_estimators"])
     early = int(hp["early_stopping_rounds"]) if X_val is not None else None
     model = xgb.XGBClassifier(
         max_depth=int(hp["max_depth"]),

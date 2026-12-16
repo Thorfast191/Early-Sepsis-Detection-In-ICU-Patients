@@ -157,21 +157,10 @@ def patient_table(df: pd.DataFrame) -> pd.DataFrame:
     return table
 
 
-def selected_patients(
-    table: pd.DataFrame,
-    quick_mode: bool = False,
-    quick_n_patients: int = 4000,
-    seed: int = 42,
-) -> np.ndarray:
-    """Return sorted included patient IDs (or a stratified subset in QUICK_MODE)."""
+def selected_patients(table: pd.DataFrame) -> np.ndarray:
+    """Return sorted included patient IDs (excluding septic-on-arrival and onset <= 6)."""
     kept = table[~table["excluded"]]
-    if not quick_mode or len(kept) <= quick_n_patients:
-        return np.array(sorted(kept.index))
-
-    strata = kept["ever_septic"].astype(str) + "_" + kept["hospital"].astype(str)
-    frac = quick_n_patients / len(kept)
-    sample = kept.groupby(strata, group_keys=False).sample(frac=frac, random_state=seed)
-    return np.array(sorted(sample.index))
+    return np.array(sorted(kept.index))
 
 
 def prepare_grid(

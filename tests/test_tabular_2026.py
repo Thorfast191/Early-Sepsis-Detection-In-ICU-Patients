@@ -19,10 +19,10 @@ class TestTabular2026Models(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls._tmpdir = tempfile.TemporaryDirectory()
-        cls.cfg = load_config(quick_mode=True, storage_root=cls._tmpdir.name)
-        cls.cfg["evaluation"]["quick_n_bootstrap"] = 40
-        cls.cfg["models"]["xrfm"]["quick_max_train_rows"] = 600
-        cls.cfg["models"]["xrfm"]["quick_max_val_rows"] = 200
+        cls.cfg = load_config(storage_root=cls._tmpdir.name)
+        cls.cfg["evaluation"]["n_bootstrap"] = 40
+        cls.cfg["models"]["xrfm"]["max_train_rows"] = 600
+        cls.cfg["models"]["xrfm"]["max_val_rows"] = 200
         cls.raw_df = make_synthetic_icu(n_patients=50, seed=77)
         pp_mod.run_preprocessing(cls.cfg, raw_df=cls.raw_df, force=True)
 

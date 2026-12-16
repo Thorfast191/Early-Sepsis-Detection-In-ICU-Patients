@@ -508,7 +508,6 @@ def _build_report(
     lines = [
         "# Preprocessing Report",
         "",
-        f"- **Mode:** `{'QUICK_MODE' if cfg['project']['quick_mode'] else 'FULL'}`",
         f"- **Seed:** `{cfg['project']['seed']}`",
         "",
         "## 1. Cohort & Row Counts",
@@ -590,12 +589,7 @@ def run_preprocessing(
         }
 
     pt_table = load_mod.patient_table(nodup)
-    pids = load_mod.selected_patients(
-        pt_table,
-        quick_mode=bool(cfg["project"]["quick_mode"]),
-        quick_n_patients=int(cfg["project"]["quick_n_patients"]),
-        seed=int(cfg["project"]["seed"]),
-    )
+    pids = load_mod.selected_patients(pt_table)
 
     measured = list(cfg["data"]["vitals_all"]) + list(cfg["data"]["labs"])
     grid = load_mod.prepare_grid(nodup, pids, cfg["data"]["vitals_core"], measured)
