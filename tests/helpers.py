@@ -86,10 +86,10 @@ def make_synthetic_icu(
         # SepsisLabel
         sepsis = np.zeros(n_h, dtype=np.int8)
         if i < 4:
-            # Septic on arrival -> must be excluded
+            # Septic on arrival -> must be excluded (2 from A, 2 from B)
             sepsis[:] = 1
-        elif i % 4 == 0:
-            # Becomes septic late enough so there are pre-onset and post-onset rows
+        elif (i // 2) % 3 == 0:
+            # ~1/3 of patients in BOTH hospital A and hospital B become septic
             first_lbl_idx = max(8, n_h - 10)
             sepsis[first_lbl_idx:] = 1
             # Give a weak clinical signal before onset so models learn > 0.5 AUROC
