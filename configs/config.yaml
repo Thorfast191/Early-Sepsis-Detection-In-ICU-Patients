@@ -1,0 +1,151 @@
+# Early Sepsis Prediction — Master Configuration
+# All paths, seeds, horizons, preprocessing options, and model hyperparameters.
+
+project:
+  repo_url: "https://github.com/Thorfast191/Early-Sepsis-Detection-In-ICU-Patients.git"
+  drive_folder: "Sepsis Detection"
+  seed: 42
+  quick_mode: false
+  quick_n_patients: 4000
+
+paths:
+  # Resolved relative to <drive_root>/<drive_folder>/ (override via SEPSIS_DRIVE_ROOT env var)
+  raw_zip: "raw/challenge-2019-training.zip"
+  processed_dir: "processed"
+  checkpoints_dir: "checkpoints"
+  predictions_dir: "predictions"
+  # Small final tables & figures saved inside the repo's results/ folder (and mirrored on Drive)
+  results_dir: "results"
+
+data:
+  zip_url: "https://physionet.org/static/published-projects/challenge-2019/early-prediction-of-sepsis-from-clinical-data-the-physionet-computing-in-cardiology-challenge-2019-1.0.0.zip"
+  fallback_url: "https://physionet.org/files/challenge-2019/1.0.0/training/"
+  horizons: [6, 12, 24, 48]
+  vitals_core: ["HR", "O2Sat", "Temp", "SBP", "MAP", "Resp"]
+  vitals_all: ["HR", "O2Sat", "Temp", "SBP", "MAP", "DBP", "Resp", "EtCO2"]
+  labs:
+    - "BaseExcess"
+    - "HCO3"
+    - "FiO2"
+    - "pH"
+    - "PaCO2"
+    - "SaO2"
+    - "AST"
+    - "BUN"
+    - "Alkalinephos"
+    - "Calcium"
+    - "Chloride"
+    - "Creatinine"
+    - "Bilirubin_direct"
+    - "Glucose"
+    - "Lactate"
+    - "Magnesium"
+    - "Phosphate"
+    - "Potassium"
+    - "Bilirubin_total"
+    - "TroponinI"
+    - "Hct"
+    - "Hgb"
+    - "PTT"
+    - "WBC"
+    - "Fibrinogen"
+    - "Platelets"
+  variable_splits:
+    # Values below cut-off become a separate variable (data fixes)
+    Calcium: ["iCalcium", 2.0]
+    SaO2: ["SvO2_suspect", 80.0]
+
+preprocessing:
+  baseline_hours: 6
+  rolling_windows: [6, 12, 24]
+  tau_min: 1
+  tau_max: 72
+  tau_max_patients: 5000
+  p2_reference_rows: 200000
+  # Strictly fit on training patients only (set true only for unsupervised domain adaptation experiments)
+  transductive_p2: false
+  site_screen_max_auroc: 0.70
+  site_screen_sample_rows: 60000
+  site_screen_folds: 3
+  unsupervised_target_screen: false
+
+splits:
+  holdout_val_size: 0.15
+  holdout_test_size: 0.15
+  n_folds: 5
+  inner_val_size: 0.15
+
+evaluation:
+  target_specificity: 0.80
+  n_bootstrap: 1000
+  quick_n_bootstrap: 200
+
+models:
+  decision_tree:
+    max_depth: 10
+    min_samples_leaf: 50
+    class_weight: "balanced"
+
+  random_forest:
+    n_estimators: 200
+    max_depth: 14
+    min_samples_leaf: 20
+    class_weight: "balanced_subsample"
+    n_jobs: -1
+
+  xgboost:
+    max_depth: 6
+    learning_rate: 0.05
+    subsample: 0.8
+    colsample_bytree: 0.8
+    n_estimators: 2000
+    early_stopping_rounds: 100
+    tree_method: "hist"
+    eval_metric: "aucpr"
+
+  stacking:
+    n_oof_folds: 5
+    meta_C: 1.0
+    meta_max_iter: 1000
+
+  gru:
+    seq_len: 24
+    hidden_size: 64
+    num_layers: 2
+    dropout: 0.2
+    lr: 0.001
+    weight_decay: 0.0001
+    batch_size: 1024
+    max_epochs: 25
+    patience: 5
+
+  tcn:
+    seq_len: 24
+    hidden_size: 64
+    num_layers: 3
+    kernel_size: 3
+    dropout: 0.2
+    lr: 0.001
+    weight_decay: 0.0001
+    batch_size: 1024
+    max_epochs: 25
+    patience: 5
+
+  tabicl:
+    # Official tabicl==2.2.1 (TabICLv2) + DistPFN test-time posterior adjustment
+    checkpoint_version: "tabicl-classifier-v2-20260212.ckpt"
+    n_estimators: 8
+    max_context_rows: 10000
+    quick_max_context_rows: 2000
+    predict_batch_rows: 4096
+    use_distpfn: true
+
+  xrfm:
+    # Official xrfm==0.4.5
+    tuning_metric: "auc"
+    max_leaf_size: 60000
+    n_trees: 1
+    max_train_rows: 50000
+    quick_max_train_rows: 5000
+    max_val_rows: 15000
+    quick_max_val_rows: 2000

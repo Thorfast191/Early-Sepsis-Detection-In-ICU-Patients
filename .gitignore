@@ -1,9 +1,20 @@
-data/
+# Raw & processed data, checkpoints, and large artifacts (live on Google Drive)
+/data/
+/checkpoints/
+/predictions/
 *.psv
 *.parquet
 *.zip
-figures/
+*.pt
+*.pth
+*.ckpt
+*.pkl
+*.joblib
+
+# Python / Jupyter / OS
 __pycache__/
+*.pyc
+.pytest_cache/
 .ipynb_checkpoints/
 .DS_Store
 .venv/
