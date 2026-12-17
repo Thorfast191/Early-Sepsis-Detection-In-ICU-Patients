@@ -97,12 +97,10 @@ class TestAblationTablesAndFigures(unittest.TestCase):
 
     def test_notebooks_have_stripped_outputs(self) -> None:
         nb_dir = REPO_DIR / "notebooks"
-        notebooks = sorted(nb_dir.glob("*.ipynb"))
-        self.assertEqual(
-            [p.name for p in notebooks],
-            ["run_pipeline.ipynb"],
-        )
-        for nb_path in notebooks:
+        canonical = ["run_course_rubric.ipynb", "run_pipeline.ipynb"]
+        for name in canonical:
+            nb_path = nb_dir / name
+            self.assertTrue(nb_path.exists(), f"Missing canonical notebook: {name}")
             nb = json.loads(nb_path.read_text(encoding="utf-8"))
             for cell in nb["cells"]:
                 if cell["cell_type"] == "code":

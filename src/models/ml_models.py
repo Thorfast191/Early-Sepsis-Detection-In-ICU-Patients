@@ -5,7 +5,7 @@ Stacking builds out-of-fold predictions grouped by patient so no patient leaks i
 the LogisticRegression meta-learner.
 """
 
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import numpy as np
 import xgboost as xgb
@@ -109,10 +109,18 @@ def _fit_predict_stacking(
     y_val: np.ndarray,
     X_te: np.ndarray,
     cfg: Dict[str, Any],
+    n_jobs: Optional[int] = None,
+    return_meta_features: bool = False,
 ) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any], Dict[str, Any]]:
     """Patient-grouped OOF stacking of DT + RF + XGBoost with LogisticRegression meta-learner."""
-    hp = cfg["models"]["stacking"]
-    seed = int(cfg["project"]["seed"])
+    eff_cfg = cfg
+    if n_jobs is not None:
+        rf_hp = {**cfg["models"]["random_forest"], "n_jobs": int(n_jobs)}
+        models_hp = {**cfg["models"], "random_forest": rf_hp}
+        eff_cfg = {**cfg, "models": models_hp}
+
+    hp = eff_cfg["models"]["stacking"]
+    seed = int(eff_cfg["project"]["seed"])
     n_unique_pts = len(np.unique(groups_tr))
     n_oof = min(int(hp["n_oof_folds"]), n_unique_pts)
 
@@ -122,8 +130,8 @@ def _fit_predict_stacking(
     for fold_idx, (fold_tr, fold_va) in enumerate(sgkf.split(X_tr, y_tr, groups_tr)):
         # Sanity check: zero patient overlap between OOF train and OOF holdout fold
         assert not (set(groups_tr[fold_tr]) & set(groups_tr[fold_va])), "OOF fold patient leakage"
-        dt_f = _fit_decision_tree(X_tr[fold_tr], y_tr[fold_tr], cfg)
-        rf_f = _fit_random_forest(X_tr[fold_tr], y_tr[fold_tr], cfg)
+        dt_f = _fit_decision_tree(X_tr[fold_tr], y_tr[fold_tr], eff_cfg)
+        rf_f = _fit_random_forest(X_tr[fold_tr], y_tr[fold_tr], eff_cfg)
 
         # Inner patient-grouped val split inside fold_tr for XGBoost early stopping (never touch fold_va!)
         tr_groups = groups_tr[fold_tr]
@@ -137,12 +145,12 @@ def _fit_predict_stacking(
                     tr_y[inner_tr],
                     X_tr[fold_tr[inner_es]],
                     tr_y[inner_es],
-                    cfg,
+                    eff_cfg,
                 )
             else:
-                xgb_f = _fit_xgboost(X_tr[fold_tr], tr_y, None, None, cfg)
+                xgb_f = _fit_xgboost(X_tr[fold_tr], tr_y, None, None, eff_cfg)
         else:
-            xgb_f = _fit_xgboost(X_tr[fold_tr], tr_y, None, None, cfg)
+            xgb_f = _fit_xgboost(X_tr[fold_tr], tr_y, None, None, eff_cfg)
 
         oof[fold_va, 0] = dt_f.predict_proba(X_tr[fold_va])[:, 1]
         oof[fold_va, 1] = rf_f.predict_proba(X_tr[fold_va])[:, 1]
@@ -158,9 +166,9 @@ def _fit_predict_stacking(
     meta.fit(oof, y_tr)
 
     # Refit base learners on all training rows to score val and test
-    dt = _fit_decision_tree(X_tr, y_tr, cfg)
-    rf = _fit_random_forest(X_tr, y_tr, cfg)
-    xgbm = _fit_xgboost(X_tr, y_tr, X_val, y_val, cfg)
+    dt = _fit_decision_tree(X_tr, y_tr, eff_cfg)
+    rf = _fit_random_forest(X_tr, y_tr, eff_cfg)
+    xgbm = _fit_xgboost(X_tr, y_tr, X_val, y_val, eff_cfg)
 
     val_meta_X = np.column_stack(
         [dt.predict_proba(X_val)[:, 1], rf.predict_proba(X_val)[:, 1], xgbm.predict_proba(X_val)[:, 1]]
@@ -173,10 +181,17 @@ def _fit_predict_stacking(
 
     extra = {
         "n_oof_folds": n_oof,
+        "rf_n_jobs": int(eff_cfg["models"]["random_forest"]["n_jobs"]),
         "meta_coef": [float(c) for c in meta.coef_.ravel()],
         "meta_intercept": float(meta.intercept_[0]),
     }
-    artifact = {"base_models": {"dt": dt, "rf": rf, "xgb": xgbm}, "meta": meta}
+    artifact: Dict[str, Any] = {"base_models": {"dt": dt, "rf": rf, "xgb": xgbm}, "meta": meta}
+    if return_meta_features:
+        artifact["meta_features"] = {
+            "oof": oof,
+            "val_meta_X": val_meta_X.astype("float32"),
+            "te_meta_X": te_meta_X.astype("float32"),
+        }
     return p_val, p_test, artifact, extra
 
 

@@ -18,6 +18,12 @@ shap>=0.46
 tabicl==2.2.1
 xrfm==0.4.5
 
+# NLP & LLM models (course rubric: Bio_ClinicalBERT + Qwen3-4B-Instruct-2507)
+transformers>=4.51.0
+accelerate>=1.6.0
+bitsandbytes>=0.46.0
+peft>=0.15.0
+
 # Dev / notebook hygiene
 nbstripout>=0.7
 pytest>=8.0
