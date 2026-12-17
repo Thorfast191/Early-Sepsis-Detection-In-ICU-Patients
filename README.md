@@ -27,8 +27,7 @@ src/
   evaluate.py                Metrics, 95% patient-bootstrap CIs, PhysioNet 6h utility, tables & figures
   utils.py                   Config loader, Drive path resolution, runtime autotune, atomic I/O
 notebooks/
-  run_pipeline.ipynb         Modular GPU-first Colab notebook (baselines, tuned baselines, RIGOR-Sepsis)
-  run_course_rubric.ipynb    Isolated CSE445 rubric notebook (Blending/Stacking HPO, Bio_ClinicalBERT, Qwen3-4B)
+  run_pipeline.ipynb         Unified Colab notebook (paper pipeline + gated CSE445 course-rubric cells)
 tests/                       Leakage, causality, split, ML, DL, 2026 tabular, RIGOR-Sepsis, rubric, ablation tests
 results/                     Final small CSV tables and publication figures only
 ```
@@ -37,8 +36,10 @@ Raw data, processed parquets, checkpoints, and saved predictions live on Google 
 
 ## How to Run in Google Colab
 
-1. **Main Research Pipeline (`notebooks/run_pipeline.ipynb`):** Mounts Google Drive, pulls this repo, installs `requirements.txt` (preserving Colab's CUDA PyTorch), auto-tunes `n_jobs` (`autotune_runtime_cfg`), inventories completed Drive checkpoints, and sequentially runs remaining GPU/2026/CPU baselines, isolated `tuned_baselines/`, `RIGOR-Sepsis` ablations (`novel_ablations/`), official `rigor_sepsis` jobs, and `table1`–`table4` + complete metric audits.
-2. **Course Rubric Additions (`notebooks/run_course_rubric.ipynb`):** Isolated pipeline for Blending vs. Stacking HPO (`no_hpo`, `GridSearchCV`, `RandomizedSearchCV`), `emilyalsentzer/Bio_ClinicalBERT`, `Qwen/Qwen3-4B-Instruct-2507` (4-bit NF4), and confusion-matrix grid figures under `results/course_rubric/`.
+Open **`notebooks/run_pipeline.ipynb`** in Google Colab. It mounts Google Drive, pulls this repository, installs `requirements.txt` (preserving Colab's CUDA PyTorch), auto-tunes `n_jobs` (`autotune_runtime_cfg`), inventories completed Drive checkpoints, and runs both tracks with clean top-level toggles:
+
+- **Main Paper Pipeline (Cells 3–8 & 11):** Remaining GPU/2026/CPU baselines, isolated `tuned_baselines/`, `RIGOR-Sepsis` ablations (`novel_ablations/`), official `rigor_sepsis` jobs, `results/table1`–`table4`, ROC/PR/heatmap/SHAP figures, and full metrics audit (`summarize_all_metrics`).
+- **CSE445 Course-Rubric Track (Cells 9–11, gated `RUN_RUBRIC_* = False` by default):** Blending vs. Stacking HPO (`no_hpo`, `GridSearchCV`, `RandomizedSearchCV`), `emilyalsentzer/Bio_ClinicalBERT`, `Qwen/Qwen3-4B-Instruct-2507` (4-bit NF4, optional QLoRA), and raw/normalized confusion-matrix grids isolated under `checkpoints/course_rubric/`, `predictions/course_rubric/`, and `results/course_rubric/`.
 
 ## Running Tests & Notebook Hygiene Locally
 
