@@ -1,15 +1,6 @@
-"""Placeholder for Model 9 (Novel Model) — not yet specified.
+"""Backwards-compatible export pointing to RIGOR-Sepsis (Phase 6 novel model)."""
 
-TODO: Implement the novel cross-hospital-robust sepsis prediction model once the
-design is finalized after the literature review (Phase 6).
-Note: Do not propose horizon-monotone boosting (already checked and rejected).
-"""
+from src.models.rigor_sepsis import fit_predict_rigor_sepsis
+from src.models.rigor_sepsis import fit_predict_rigor_sepsis as fit_predict_novel
 
-from typing import Any, Dict
-
-
-def fit_predict_novel(*args: Any, **kwargs: Any) -> Dict[str, Any]:
-    """Placeholder entrypoint for the upcoming novel model."""
-    raise NotImplementedError(
-        "Model 9 (novel_model) is intentionally left unimplemented until Phase 6."
-    )
+__all__ = ["fit_predict_rigor_sepsis", "fit_predict_novel"]

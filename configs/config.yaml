@@ -145,3 +145,85 @@ models:
     max_train_rows: 50000
     max_val_rows: 15000
     predict_batch_rows: 16384
+
+  tuned_baselines:
+    xrfm_tuned:
+      tuning_metric: "auc"
+      max_leaf_size: 20000
+      n_trees: 1
+      max_train_rows: 60000
+      max_val_rows: 20000
+      target_pos_rate: 0.10
+      predict_batch_rows: 16384
+    tcn_tuned:
+      seq_len: 48
+      hidden_size: 64
+      num_layers: 4
+      kernel_size: 3
+      dropout: 0.2
+      lr: 0.001
+      weight_decay: 0.0001
+      batch_size: 1024
+      max_epochs: 25
+      patience: 5
+    gru_tuned:
+      seq_len: 48
+      hidden_size: 64
+      num_layers: 2
+      dropout: 0.2
+      lr: 0.001
+      weight_decay: 0.0001
+      batch_size: 1024
+      max_epochs: 25
+      patience: 5
+
+  rigor_sepsis:
+    # RIGOR-Sepsis: Regime-Invariant Gated Observation-Residual Boosting
+    # Pillar toggles
+    use_patient_anchored_recovery: true
+    use_temporal_residual: true
+    use_pseudo_env_dro: true
+    use_tabicl_bags: true
+
+    # Pillar 1: Patient-anchored causal recovery & observation gate
+    obs_dropout_p: 0.4
+    obs_alpha: 1.0
+
+    # Pillar 2: Long-context multi-scale causal TCN (5-fold patient-grouped OOF)
+    seq_len: 48
+    tcn_hidden_size: 64
+    tcn_num_layers: 4
+    tcn_kernel_size: 3
+    tcn_dropout: 0.2
+    tcn_lr: 0.001
+    tcn_weight_decay: 0.0001
+    tcn_batch_size: 1024
+    tcn_max_epochs: 20
+    tcn_patience: 4
+    tcn_n_oof_folds: 5
+    tcn_loss: "sqrt_bce"   # sqrt_bce | focal_bce
+    focal_gamma: 2.0
+
+    # Pillar 3: Care-regime pseudo-environments + CVaR-DRO residual XGBoost
+    n_pseudo_envs: 4
+    n_dro_rounds: 3
+    cvar_alpha: 0.5
+    dro_eta: 0.25
+    dro_weight_min: 0.5
+    dro_weight_max: 2.0
+    margin_scale: 0.5
+    tune_gbdt: true
+    xgb_n_estimators: 2000
+    xgb_early_stopping_rounds: 100
+
+    # Pillar 4: Width-safe bagged TabICLv2 (<=96 feats/bag) + DistPFN-T + val fusion
+    tabicl_n_bags: 3
+    tabicl_max_features: 96
+    tabicl_n_estimators: 8
+    tabicl_kv_cache: "repr"
+    tabicl_checkpoint_version: "tabicl-classifier-v2-20260212.ckpt"
+    tabicl_max_context_rows: 20000
+    tabicl_target_pos_rate: 0.10
+    tabicl_predict_batch_rows: 4096
+    use_distpfn_t: true
+    fusion_l2_reg: 1.0

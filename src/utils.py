@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, Optional
 
 import numpy as np
 import pandas as pd
+import psutil
 import yaml
 
 if sys.platform == "darwin":
@@ -117,6 +118,35 @@ def load_config(
     }
     cfg["resolved_paths"] = resolved
     return cfg
+
+
+def autotune_runtime_cfg(
+    cfg: Dict[str, Any],
+    inplace: bool = False,
+    cpus: Optional[int] = None,
+    ram_gib: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Scale CPU worker counts (e.g. random_forest.n_jobs) for high-memory Colab VMs."""
+    n_cpus = int(cpus if cpus is not None else (os.cpu_count() or 2))
+    avail_ram = float(
+        ram_gib if ram_gib is not None else psutil.virtual_memory().total / (1024**3)
+    )
+    rf_n_jobs = max(2, n_cpus - 2) if (avail_ram >= 32.0 and n_cpus >= 4) else 2
+
+    if inplace:
+        out = cfg
+    else:
+        out = dict(cfg)
+        out["models"] = dict(cfg["models"])
+        out["models"]["random_forest"] = dict(cfg["models"]["random_forest"])
+
+    out["models"]["random_forest"]["n_jobs"] = int(rf_n_jobs)
+    out["runtime_autotune"] = {
+        "cpus": n_cpus,
+        "ram_gib": round(avail_ram, 1),
+        "rf_n_jobs": int(rf_n_jobs),
+    }
+    return out
 
 
 def ensure_dirs(cfg: Dict[str, Any]) -> None:

@@ -10,6 +10,7 @@ from src.data import preprocess as pp_mod
 from src.evaluate import compute_prediction_utility
 from src.models.ml_models import ML_MODEL_NAMES
 from src.models.novel_model import fit_predict_novel
+from src.models.rigor_sepsis import fit_predict_rigor_sepsis
 from src.train import load_all_checkpoints, run_experiments
 from src.utils import load_config
 from tests.helpers import make_synthetic_icu
@@ -35,9 +36,8 @@ class TestMLAndEvaluation(unittest.TestCase):
         u = compute_prediction_utility([0, 0, 0, 0, 1, 1], [0, 0, 1, 1, 1, 1])
         self.assertAlmostEqual(u, 3.388888888888889, places=10)
 
-    def test_novel_model_is_placeholder(self) -> None:
-        with self.assertRaises(NotImplementedError):
-            fit_predict_novel()
+    def test_novel_model_exports_rigor_sepsis(self) -> None:
+        self.assertIs(fit_predict_novel, fit_predict_rigor_sepsis)
 
     def test_ml_models_train_checkpoint_and_resume(self) -> None:
         # Train all 4 ML models at H=6 (verifies PhysioNet utility too) and H=24

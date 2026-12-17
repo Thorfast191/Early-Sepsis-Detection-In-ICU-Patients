@@ -76,7 +76,7 @@ class TestAblationTablesAndFigures(unittest.TestCase):
             self.assertTrue((res_dir / fname).exists(), f"Missing {fname}")
 
         for name, df in tables.items():
-            self.assertIn("novel_model", set(df["model"]), f"Missing novel_model slot in {name}")
+            self.assertIn("RIGOR-Sepsis", set(df["model"]), f"Missing RIGOR-Sepsis slot in {name}")
 
         t1 = tables["table1_models_by_horizon"]
         xgb_row = t1[t1["model"] == "xgboost"].iloc[0]

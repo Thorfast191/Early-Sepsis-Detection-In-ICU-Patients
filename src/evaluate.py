@@ -123,49 +123,91 @@ def threshold_for_f1(y: np.ndarray, p: np.ndarray) -> float:
     return float(thresholds[int(np.argmax(f1))])
 
 
+def _patient_utility_deltas(
+    labels: np.ndarray,
+    dt_early: int = -12,
+    dt_optimal: int = -6,
+    dt_late: float = 3.0,
+    max_u_tp: float = 1.0,
+    min_u_fn: float = -2.0,
+    u_fp: float = -0.05,
+    u_tn: float = 0.0,
+) -> Tuple[np.ndarray, float, float]:
+    """Return (per_row_alarm_delta, best_utility, inaction_utility) for one patient."""
+    n = len(labels)
+    t = np.arange(n, dtype="float64")
+    if np.any(labels):
+        t_sepsis = float(int(np.argmax(labels)) - dt_optimal)
+        m_1 = float(max_u_tp) / float(dt_optimal - dt_early)
+        b_1 = -m_1 * dt_early
+        m_2 = float(-max_u_tp) / float(dt_late - dt_optimal)
+        b_2 = -m_2 * dt_late
+        m_3 = float(min_u_fn) / float(dt_late - dt_optimal)
+        b_3 = -m_3 * dt_optimal
+
+        dt = t - t_sepsis
+        u_alarm = np.zeros(n, dtype="float64")
+        u_no = np.zeros(n, dtype="float64")
+
+        early_mask = t <= (t_sepsis + dt_optimal)
+        late_mask = (t > (t_sepsis + dt_optimal)) & (t <= (t_sepsis + dt_late))
+
+        u_alarm[early_mask] = np.maximum(m_1 * dt[early_mask] + b_1, u_fp)
+        u_alarm[late_mask] = m_2 * dt[late_mask] + b_2
+        u_no[late_mask] = m_3 * dt[late_mask] + b_3
+
+        best_pred = np.zeros(n, dtype=int)
+        lo = max(0, int(t_sepsis) + dt_early)
+        hi = min(int(t_sepsis) + int(dt_late) + 1, n)
+        best_pred[lo:hi] = 1
+        best_u = float(np.sum(np.where(best_pred == 1, u_alarm, u_no)))
+        inaction_u = float(np.sum(u_no))
+        return u_alarm - u_no, best_u, inaction_u
+
+    delta = np.full(n, u_fp - u_tn, dtype="float64")
+    inaction_u = float(n * u_tn)
+    return delta, inaction_u, inaction_u
+
+
 def threshold_for_utility(val_df: pd.DataFrame) -> float:
     """Pick threshold maximizing PhysioNet 2019 normalized utility on validation patients."""
     if "SepsisLabel" not in val_df.columns or len(val_df) == 0:
         return 0.5
     p_val = val_df["p"].to_numpy(dtype="float64")
-    quantiles = np.concatenate([np.linspace(0.50, 0.90, 9), np.linspace(0.91, 0.995, 16)])
+    quantiles = np.unique(
+        np.concatenate(
+            [
+                np.linspace(0.005, 0.50, 11),
+                np.linspace(0.52, 0.90, 20),
+                np.linspace(0.91, 0.995, 18),
+            ]
+        )
+    )
     candidates = np.unique(np.quantile(p_val, quantiles))
     ordered = val_df[["patient_id", "ICULOS", "SepsisLabel"]].sort_values(
         ["patient_id", "ICULOS"], kind="stable"
     )
     p_ord = val_df.loc[ordered.index, "p"].to_numpy(dtype="float64")
 
-    # Pre-split per-patient label arrays and precompute constant best/inaction utilities once
-    patients = []
+    delta_parts = []
     best_total = 0.0
     inaction_total = 0.0
     for _, grp in ordered.groupby("patient_id", sort=False):
         lbl = grp["SepsisLabel"].to_numpy()
-        n = len(lbl)
-        best_pred = np.zeros(n, dtype=int)
-        if np.any(lbl):
-            t_sep = int(np.argmax(lbl)) + 6
-            best_pred[max(0, t_sep - 12) : min(t_sep + 4, n)] = 1
-        best_total += compute_prediction_utility(lbl, best_pred)
-        inaction_total += compute_prediction_utility(lbl, np.zeros(n, dtype=int))
-        patients.append(lbl)
+        d_u, b_u, i_u = _patient_utility_deltas(lbl)
+        delta_parts.append(d_u)
+        best_total += b_u
+        inaction_total += i_u
 
     if best_total == inaction_total:
         return 0.5
 
-    # Map row slices per patient
-    lengths = [len(lbl) for lbl in patients]
-    offsets = np.r_[0, np.cumsum(lengths)]
-
+    delta_all = np.concatenate(delta_parts)
     best_thr = float(candidates[0])
     best_u = -float("inf")
+    denom = best_total - inaction_total
     for thr in candidates:
-        alarms = (p_ord >= thr).astype(int)
-        obs = sum(
-            compute_prediction_utility(lbl, alarms[offsets[i] : offsets[i + 1]])
-            for i, lbl in enumerate(patients)
-        )
-        norm_u = (obs - inaction_total) / (best_total - inaction_total)
+        norm_u = float(delta_all[p_ord >= thr].sum()) / denom
         if norm_u > best_u:
             best_u = norm_u
             best_thr = float(thr)
@@ -354,8 +396,16 @@ MODEL_ORDER = [
     "tcn",
     "tabicl",
     "xrfm",
-    "novel_model",  # Placeholder slot for Phase 6
+    "rigor_sepsis",
 ]
+
+DISPLAY_NAMES = {
+    "rigor_sepsis": "RIGOR-Sepsis",
+}
+
+
+def display_model_name(model: str) -> str:
+    return DISPLAY_NAMES.get(model, model)
 
 
 def _fmt_ci(val: float, lo: float, hi: float) -> str:
@@ -407,6 +457,9 @@ def build_ablation_tables(
     """Generate the 4 required CSV ablation tables in results/ (one row per model)."""
     ckpts = _load_checkpoints(cfg) if checkpoints is None else checkpoints.copy()
     horizons = list(cfg["data"]["horizons"])
+    has_cols = len(ckpts) > 0 and {"split", "feature_set", "drop_iculos", "model", "horizon"}.issubset(
+        set(ckpts.columns)
+    )
 
     # Table 1: All models x 4 horizons on holdout (full features)
     t1_rows = []
@@ -414,28 +467,17 @@ def build_ablation_tables(
         ckpts[
             (ckpts["split"] == "holdout")
             & (ckpts["feature_set"] == "full")
-            & (~ckpts["drop_iculos"])
+            & (~ckpts["drop_iculos"].astype(bool))
         ]
-        if len(ckpts)
+        if has_cols
         else pd.DataFrame()
     )
     for model in MODEL_ORDER:
-        row: Dict[str, Any] = {"model": model}
-        if model == "novel_model":
-            row["status"] = "TBD (Phase 6)"
-            for h in horizons:
-                row[f"auroc_H{h}"] = ""
-                row[f"auprc_H{h}"] = ""
-                row[f"sens80_H{h}"] = ""
-                row[f"f1_H{h}"] = ""
-            row["utility_H6"] = ""
-            t1_rows.append(row)
-            continue
-
+        row: Dict[str, Any] = {"model": display_model_name(model)}
         sub = hold_full[hold_full["model"] == model] if len(hold_full) else pd.DataFrame()
         row["status"] = "done" if len(sub) else "pending"
         for h in horizons:
-            m = sub[sub["horizon"] == h]
+            m = sub[sub["horizon"] == h] if len(sub) else pd.DataFrame()
             if len(m):
                 r = m.iloc[0]
                 row[f"auroc_H{h}"] = _fmt_ci(r["auroc"], r.get("auroc_lo", np.nan), r.get("auroc_hi", np.nan))
@@ -461,21 +503,22 @@ def build_ablation_tables(
 
     # Table 2: Base vs Full features on holdout (one row per model that has base & full runs)
     t2_rows = []
-    hold = ckpts[(ckpts["split"] == "holdout") & (~ckpts["drop_iculos"])] if len(ckpts) else pd.DataFrame()
-    models_t2 = [m for m in MODEL_ORDER if m == "novel_model" or (len(hold) and m in set(hold["model"]))]
+    hold = (
+        ckpts[(ckpts["split"] == "holdout") & (~ckpts["drop_iculos"].astype(bool))]
+        if has_cols
+        else pd.DataFrame()
+    )
+    models_t2 = [
+        m
+        for m in MODEL_ORDER
+        if m == "rigor_sepsis" or (len(hold) and m in set(hold["model"]))
+    ]
     for model in models_t2:
-        row = {"model": model}
-        if model == "novel_model":
-            for h in horizons:
-                row[f"base_auroc_H{h}"] = ""
-                row[f"full_auroc_H{h}"] = ""
-                row[f"delta_auroc_H{h}"] = ""
-            t2_rows.append(row)
-            continue
-        sub = hold[hold["model"] == model]
+        row = {"model": display_model_name(model)}
+        sub = hold[hold["model"] == model] if len(hold) else pd.DataFrame()
         for h in horizons:
-            b = sub[(sub["feature_set"] == "base") & (sub["horizon"] == h)]
-            f = sub[(sub["feature_set"] == "full") & (sub["horizon"] == h)]
+            b = sub[(sub["feature_set"] == "base") & (sub["horizon"] == h)] if len(sub) else pd.DataFrame()
+            f = sub[(sub["feature_set"] == "full") & (sub["horizon"] == h)] if len(sub) else pd.DataFrame()
             b_val = float(b["auroc"].iloc[0]) if len(b) else np.nan
             f_val = float(f["auroc"].iloc[0]) if len(f) else np.nan
             row[f"base_auroc_H{h}"] = round(b_val, 4) if np.isfinite(b_val) else ""
@@ -490,26 +533,18 @@ def build_ablation_tables(
     # Table 3: Holdout vs Cross-Hospital (generalisation drop per model, full features)
     t3_rows = []
     full_only = (
-        ckpts[(ckpts["feature_set"] == "full") & (~ckpts["drop_iculos"])]
-        if len(ckpts)
+        ckpts[(ckpts["feature_set"] == "full") & (~ckpts["drop_iculos"].astype(bool))]
+        if has_cols
         else pd.DataFrame()
     )
     for model in MODEL_ORDER:
-        row = {"model": model}
-        if model == "novel_model":
-            for h in horizons:
-                row[f"holdout_H{h}"] = ""
-                row[f"cross_AB_H{h}"] = ""
-                row[f"cross_BA_H{h}"] = ""
-                row[f"drop_H{h}"] = ""
-            t3_rows.append(row)
-            continue
+        row = {"model": display_model_name(model)}
         sub = full_only[full_only["model"] == model] if len(full_only) else pd.DataFrame()
         for h in horizons:
-            sh = sub[sub["horizon"] == h]
-            ho = sh[sh["split"] == "holdout"]["auroc"]
-            ab = sh[sh["split"] == "cross_A_to_B"]["auroc"]
-            ba = sh[sh["split"] == "cross_B_to_A"]["auroc"]
+            sh = sub[sub["horizon"] == h] if len(sub) else pd.DataFrame()
+            ho = sh[sh["split"] == "holdout"]["auroc"] if len(sh) else pd.Series(dtype=float)
+            ab = sh[sh["split"] == "cross_A_to_B"]["auroc"] if len(sh) else pd.Series(dtype=float)
+            ba = sh[sh["split"] == "cross_B_to_A"]["auroc"] if len(sh) else pd.Series(dtype=float)
             v_ho = float(ho.iloc[0]) if len(ho) else np.nan
             v_ab = float(ab.iloc[0]) if len(ab) else np.nan
             v_ba = float(ba.iloc[0]) if len(ba) else np.nan
@@ -531,23 +566,16 @@ def build_ablation_tables(
             (ckpts["split"].isin(["cross_A_to_B", "cross_B_to_A"]))
             & (ckpts["feature_set"] == "full")
         ]
-        if len(ckpts)
+        if has_cols
         else pd.DataFrame()
     )
     for model in MODEL_ORDER:
-        row = {"model": model}
-        if model == "novel_model":
-            for h in horizons:
-                row[f"with_ICULOS_H{h}"] = ""
-                row[f"no_ICULOS_H{h}"] = ""
-                row[f"delta_H{h}"] = ""
-            t4_rows.append(row)
-            continue
+        row = {"model": display_model_name(model)}
         sub = cross_full[cross_full["model"] == model] if len(cross_full) else pd.DataFrame()
         for h in horizons:
-            sh = sub[sub["horizon"] == h]
-            w_vals = sh[~sh["drop_iculos"]]["auroc"].to_numpy(dtype="float64")
-            wo_vals = sh[sh["drop_iculos"]]["auroc"].to_numpy(dtype="float64")
+            sh = sub[sub["horizon"] == h] if len(sub) else pd.DataFrame()
+            w_vals = sh[~sh["drop_iculos"].astype(bool)]["auroc"].to_numpy(dtype="float64") if len(sh) else np.empty(0)
+            wo_vals = sh[sh["drop_iculos"].astype(bool)]["auroc"].to_numpy(dtype="float64") if len(sh) else np.empty(0)
             v_w = float(np.nanmean(w_vals)) if len(w_vals) else np.nan
             v_wo = float(np.nanmean(wo_vals)) if len(wo_vals) else np.nan
             row[f"with_ICULOS_H{h}"] = round(v_w, 4) if np.isfinite(v_w) else ""
@@ -596,7 +624,7 @@ def generate_figures(
         axes_flat = axes[0]
         any_curve = False
         for ax, h in zip(axes_flat, horizons):
-            for model in [m for m in MODEL_ORDER if m != "novel_model"]:
+            for model in MODEL_ORDER:
                 jid = job_id(model, "holdout", h, "full", False)
                 ppath = pred_dir / f"{jid}.parquet"
                 if not ppath.exists():
@@ -607,14 +635,15 @@ def generate_figures(
                 if len(np.unique(y)) < 2:
                     continue
                 any_curve = True
+                lbl = display_model_name(model)
                 if kind == "roc":
                     fpr, tpr, _ = roc_curve(y, p)
                     auc_val = roc_auc_score(y, p)
-                    ax.plot(fpr, tpr, label=f"{model} ({auc_val:.3f})", linewidth=1.6)
+                    ax.plot(fpr, tpr, label=f"{lbl} ({auc_val:.3f})", linewidth=1.6)
                 else:
                     prec, rec, _ = precision_recall_curve(y, p)
                     ap_val = average_precision_score(y, p)
-                    ax.plot(rec, prec, label=f"{model} ({ap_val:.3f})", linewidth=1.6)
+                    ax.plot(rec, prec, label=f"{lbl} ({ap_val:.3f})", linewidth=1.6)
             if kind == "roc":
                 ax.plot([0, 1], [0, 1], "k--", alpha=0.4, linewidth=1)
                 ax.set_xlabel("False Positive Rate")
@@ -637,14 +666,19 @@ def generate_figures(
         plt.close(fig)
 
     # 3. Model x Horizon AUROC heatmap (holdout, full features)
-    if len(ckpts):
+    if len(ckpts) and {"split", "feature_set", "drop_iculos", "model", "horizon", "auroc"}.issubset(
+        set(ckpts.columns)
+    ):
         hf = ckpts[
-            (ckpts["split"] == "holdout") & (ckpts["feature_set"] == "full") & (~ckpts["drop_iculos"])
+            (ckpts["split"] == "holdout")
+            & (ckpts["feature_set"] == "full")
+            & (~ckpts["drop_iculos"].astype(bool))
         ]
         if len(hf):
             piv = hf.pivot(index="model", columns="horizon", values="auroc")
             ordered_idx = [m for m in MODEL_ORDER if m in piv.index]
             piv = piv.reindex(index=ordered_idx, columns=[h for h in horizons if h in piv.columns])
+            piv.index = [display_model_name(m) for m in piv.index]
             fig, ax = plt.subplots(figsize=(7.5, max(3.5, 0.55 * len(piv) + 1.5)))
             sns.heatmap(piv, annot=True, fmt=".3f", cmap="YlGnBu", vmin=0.5, vmax=1.0, ax=ax)
             ax.set_title("Holdout AUROC Heatmap (Model x Horizon, Full Features)")
@@ -711,4 +745,82 @@ def generate_figures(
         plt.close(fig)
 
     return saved
+
+
+def summarize_all_metrics(
+    cfg: Dict[str, Any],
+    horizons: Tuple[int, ...] | list[int] = (6, 12, 24, 48),
+    split: str = "holdout",
+    feature_set: str = "full",
+    include_subdirs: Tuple[str, ...] = ("tuned_baselines", "novel_ablations", "course_rubric"),
+    save_csv_report: bool = True,
+) -> pd.DataFrame:
+    """Audit all saved (role, y, p) prediction parquets across baseline and isolated folders."""
+    from src.rubric.metrics_and_plots import compute_model_metrics
+
+    pred_root = Path(cfg["resolved_paths"]["predictions_dir"])
+    search_dirs: list[Tuple[str, Path]] = [("official", pred_root)]
+    for sub in include_subdirs:
+        sub_dir = pred_root / sub
+        if sub_dir.is_dir():
+            search_dirs.append((sub, sub_dir))
+
+    rows = []
+    for h in horizons:
+        suffix = f"__{split}__H{int(h)}__{feature_set}.parquet"
+        full_test_rows = None
+        candidates = []
+        for source, d in search_dirs:
+            if not d.is_dir():
+                continue
+            for p_path in sorted(d.glob(f"*{suffix}")):
+                model_key = p_path.name[: -len(suffix)]
+                dfp = pd.read_parquet(p_path)
+                n_te = int((dfp["role"] == "test").sum())
+                if source == "official":
+                    full_test_rows = n_te if full_test_rows is None else max(full_test_rows, n_te)
+                candidates.append((source, model_key, dfp))
+
+        for source, model_key, dfp in candidates:
+            label = display_model_name(model_key) if source == "official" else model_key
+            rec = compute_model_metrics(
+                dfp,
+                horizon=int(h),
+                model_name=label,
+                family=source,
+                full_test_rows=full_test_rows,
+            )
+            rec["source"] = source
+            rec["split"] = split
+            rec["feature_set"] = feature_set
+            rows.append(rec)
+
+    if not rows:
+        return pd.DataFrame()
+
+    df = (
+        pd.DataFrame(rows)
+        .sort_values(["horizon", "auprc", "auroc", "f1"], ascending=[True, False, False, False], na_position="last")
+        .reset_index(drop=True)
+    )
+    if save_csv_report:
+        _save_table(df, f"summary_all_metrics__{split}__{feature_set}.csv", cfg)
+
+    for h, grp in df.groupby("horizon", sort=True):
+        print(f"\n=== Overall Metrics Ranking ({split} / {feature_set} / H{int(h)}) ===")
+        top = grp.iloc[0]
+        print(
+            f"Best AUPRC/AUROC: {top['model']} [{top['source']}] "
+            f"(AUPRC={top['auprc']:.4f}, AUROC={top['auroc']:.4f}, F1={top['f1']:.4f})"
+        )
+        for _, r in grp.iterrows():
+            util_s = f"{r['physionet_utility_h6']:.4f}" if pd.notna(r.get("physionet_utility_h6")) else "n/a"
+            print(
+                f"  {r['model']:<28s} [{r['source']:<15s}] | "
+                f"Acc={r['accuracy']:.4f} BalAcc={r['balanced_accuracy']:.4f} All0={r['all_zero_baseline_accuracy']:.4f} | "
+                f"Prec={r['precision']:.4f} Rec={r['recall_sensitivity']:.4f} Spec={r['specificity']:.4f} F1={r['f1']:.4f} | "
+                f"AUROC={r['auroc']:.4f} AUPRC={r['auprc']:.4f} Util={util_s} | "
+                f"CM=[TN={r['tn']}, FP={r['fp']}, FN={r['fn']}, TP={r['tp']}]"
+            )
+    return df
 

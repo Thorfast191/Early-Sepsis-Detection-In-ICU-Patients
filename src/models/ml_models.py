@@ -43,6 +43,18 @@ def _scale_pos_weight(y: np.ndarray) -> float:
     return float(n_neg / n_pos)
 
 
+def _xgb_predict_proba(model: xgb.XGBClassifier, X: np.ndarray) -> np.ndarray:
+    """Predict positive probabilities via DMatrix to avoid CPU/CUDA inplace_predict warnings."""
+    dmat = xgb.DMatrix(np.asarray(X, dtype=np.float32))
+    booster = model.get_booster()
+    best_iter = getattr(model, "best_iteration", None)
+    if best_iter is not None:
+        preds = booster.predict(dmat, iteration_range=(0, int(best_iter) + 1))
+    else:
+        preds = booster.predict(dmat)
+    return np.asarray(preds, dtype="float32").ravel()
+
+
 def _fit_decision_tree(X_tr: np.ndarray, y_tr: np.ndarray, cfg: Dict[str, Any]):
     hp = cfg["models"]["decision_tree"]
     model = DecisionTreeClassifier(
@@ -154,7 +166,7 @@ def _fit_predict_stacking(
 
         oof[fold_va, 0] = dt_f.predict_proba(X_tr[fold_va])[:, 1]
         oof[fold_va, 1] = rf_f.predict_proba(X_tr[fold_va])[:, 1]
-        oof[fold_va, 2] = xgb_f.predict_proba(X_tr[fold_va])[:, 1]
+        oof[fold_va, 2] = _xgb_predict_proba(xgb_f, X_tr[fold_va])
         del dt_f, rf_f, xgb_f
 
     meta = LogisticRegression(
@@ -171,10 +183,10 @@ def _fit_predict_stacking(
     xgbm = _fit_xgboost(X_tr, y_tr, X_val, y_val, eff_cfg)
 
     val_meta_X = np.column_stack(
-        [dt.predict_proba(X_val)[:, 1], rf.predict_proba(X_val)[:, 1], xgbm.predict_proba(X_val)[:, 1]]
+        [dt.predict_proba(X_val)[:, 1], rf.predict_proba(X_val)[:, 1], _xgb_predict_proba(xgbm, X_val)]
     )
     te_meta_X = np.column_stack(
-        [dt.predict_proba(X_te)[:, 1], rf.predict_proba(X_te)[:, 1], xgbm.predict_proba(X_te)[:, 1]]
+        [dt.predict_proba(X_te)[:, 1], rf.predict_proba(X_te)[:, 1], _xgb_predict_proba(xgbm, X_te)]
     )
     p_val = meta.predict_proba(val_meta_X)[:, 1].astype("float32")
     p_test = meta.predict_proba(te_meta_X)[:, 1].astype("float32")
@@ -226,8 +238,8 @@ def fit_predict_ml(
         model = _fit_xgboost(X_train, y_train, X_val, y_val, cfg)
         best_iter = getattr(model, "best_iteration", None)
         return {
-            "p_val": model.predict_proba(X_val)[:, 1].astype("float32"),
-            "p_test": model.predict_proba(X_test)[:, 1].astype("float32"),
+            "p_val": _xgb_predict_proba(model, X_val),
+            "p_test": _xgb_predict_proba(model, X_test),
             "model": model,
             "extra": {
                 "best_iteration": int(best_iter) if best_iter is not None else int(model.n_estimators),

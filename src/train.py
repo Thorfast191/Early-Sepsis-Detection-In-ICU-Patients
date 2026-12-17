@@ -37,6 +37,7 @@ ALL_MODELS = [
     "tcn",
     "tabicl",
     "xrfm",
+    "rigor_sepsis",
 ]
 
 
@@ -140,6 +141,17 @@ def _dispatch_model(
             y_val=y_all[va_idx],
             X_test=X_all[te_idx],
             cfg=cfg,
+        )
+
+    if model_name == "rigor_sepsis":
+        from src.models.rigor_sepsis import fit_predict_rigor_sepsis
+
+        return fit_predict_rigor_sepsis(
+            df=df,
+            prepared=prepared,
+            horizon=horizon,
+            cfg=cfg,
+            job_tag=jid,
         )
 
     raise ValueError(f"Unsupported model: {model_name}")
@@ -281,4 +293,26 @@ def load_all_checkpoints(cfg: Dict[str, Any]) -> pd.DataFrame:
         rec = load_json(path)
         if isinstance(rec, dict) and "job_id" in rec:
             rows.append(rec)
+    return pd.DataFrame(rows)
+
+
+def checkpoint_inventory_table(cfg: Dict[str, Any]) -> pd.DataFrame:
+    """Summarize completed checkpoints on Drive by (model, split, feature_set, drop_iculos)."""
+    df = load_all_checkpoints(cfg)
+    if len(df) == 0:
+        return pd.DataFrame(columns=["model", "split", "feature_set", "drop_iculos", "horizons_done", "n_jobs"])
+
+    rows = []
+    for (m, s, fs, di), grp in df.groupby(["model", "split", "feature_set", "drop_iculos"], sort=True):
+        hs = sorted(int(h) for h in grp["horizon"].unique())
+        rows.append(
+            {
+                "model": m,
+                "split": s,
+                "feature_set": fs,
+                "drop_iculos": bool(di),
+                "horizons_done": ",".join(f"H{h}" for h in hs),
+                "n_jobs": len(hs),
+            }
+        )
     return pd.DataFrame(rows)
