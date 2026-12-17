@@ -34,6 +34,17 @@ def _stratified_cap(
     return X[keep], y[keep]
 
 
+def _predict_proba_batched(model: xRFM, X: np.ndarray, batch_rows: int) -> np.ndarray:
+    X32 = X.astype(np.float32, copy=False)
+    if len(X32) <= batch_rows:
+        return np.asarray(model.predict_proba(X32), dtype="float32")
+    parts = [
+        np.asarray(model.predict_proba(X32[i : i + batch_rows]), dtype="float32")
+        for i in range(0, len(X32), batch_rows)
+    ]
+    return np.concatenate(parts, axis=0)
+
+
 def fit_predict_xrfm(
     X_train: np.ndarray,
     y_train: np.ndarray,
@@ -47,6 +58,7 @@ def fit_predict_xrfm(
     seed = int(cfg["project"]["seed"])
     max_tr = int(hp["max_train_rows"])
     max_va = int(hp["max_val_rows"])
+    batch_rows = int(hp.get("predict_batch_rows", 16384))
 
     X_tr, y_tr = _stratified_cap(X_train, y_train, max_tr, seed)
     X_va_fit, y_va_fit = _stratified_cap(X_val, y_val, max_va, seed)
@@ -61,15 +73,20 @@ def fit_predict_xrfm(
         random_state=seed,
         verbose=False,
     )
-    model.fit(
-        X_tr.astype(np.float32),
-        y_tr.astype(np.int64),
-        X_va_fit.astype(np.float32),
-        y_va_fit.astype(np.int64),
-    )
+    try:
+        model.fit(
+            X_tr.astype(np.float32),
+            y_tr.astype(np.int64),
+            X_va_fit.astype(np.float32),
+            y_va_fit.astype(np.int64),
+        )
 
-    p_val = np.asarray(model.predict_proba(X_val.astype(np.float32)), dtype="float32")
-    p_test = np.asarray(model.predict_proba(X_test.astype(np.float32)), dtype="float32")
+        p_val = _predict_proba_batched(model, X_val, batch_rows)
+        p_test = _predict_proba_batched(model, X_test, batch_rows)
+    finally:
+        del model
+        if device.type == "cuda" and torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     p_val_pos = p_val[:, 1] if p_val.ndim == 2 else p_val.ravel()
     p_test_pos = p_test[:, 1] if p_test.ndim == 2 else p_test.ravel()

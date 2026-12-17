@@ -88,17 +88,24 @@ def fit_predict_tabicl(
     X_ctx, y_ctx = stratified_context_subsample(X_train, y_train, max_rows=max_ctx, seed=seed)
     device = _tabicl_device()
 
+    kv_cache = hp.get("kv_cache", "repr")
     clf = TabICLClassifier(
         n_estimators=int(hp["n_estimators"]),
+        kv_cache=kv_cache,
         checkpoint_version=str(hp["checkpoint_version"]),
         device=device,
         random_state=seed,
         verbose=False,
     )
-    clf.fit(X_ctx, y_ctx.astype(np.int64))
+    try:
+        clf.fit(X_ctx, y_ctx.astype(np.int64))
 
-    probs_val = _predict_proba_batched(clf, X_val, batch_rows)
-    probs_test = _predict_proba_batched(clf, X_test, batch_rows)
+        probs_val = _predict_proba_batched(clf, X_val, batch_rows)
+        probs_test = _predict_proba_batched(clf, X_test, batch_rows)
+    finally:
+        del clf
+        if device == "cuda" and torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     if use_distpfn:
         probs_val = apply_distpfn_adjustment(probs_val, y_ctx)
@@ -110,6 +117,7 @@ def fit_predict_tabicl(
         "model": None,
         "extra": {
             "checkpoint_version": str(hp["checkpoint_version"]),
+            "kv_cache": str(kv_cache),
             "context_size": int(len(y_ctx)),
             "full_train_rows": int(len(y_train)),
             "context_pos_rate": round(float(y_ctx.mean()), 5),

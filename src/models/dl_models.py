@@ -15,7 +15,6 @@ import numpy as np
 import torch
 from sklearn.metrics import average_precision_score
 from torch import nn
-from torch.utils.data import DataLoader, Dataset
 
 DL_MODEL_NAMES = ["gru", "tcn"]
 
@@ -31,17 +30,6 @@ def select_device() -> torch.device:
     if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
         return torch.device("mps")
     return torch.device("cpu")
-
-
-class _RowIndexDataset(Dataset):
-    def __init__(self, row_indices: np.ndarray) -> None:
-        self.rows = np.asarray(row_indices, dtype=np.int64)
-
-    def __len__(self) -> int:
-        return len(self.rows)
-
-    def __getitem__(self, idx: int) -> int:
-        return int(self.rows[idx])
 
 
 def compute_patient_starts(patient_ids: np.ndarray) -> np.ndarray:
@@ -167,9 +155,10 @@ def _predict_rows(
     batch_size: int,
 ) -> np.ndarray:
     model.eval()
-    loader = DataLoader(_RowIndexDataset(row_indices), batch_size=batch_size, shuffle=False)
+    rows_t = torch.as_tensor(row_indices, dtype=torch.long, device=X_tensor.device)
     preds = []
-    for batch_rows in loader:
+    for start in range(0, len(rows_t), batch_size):
+        batch_rows = rows_t[start : start + batch_size]
         xb, mb = gather_causal_windows(X_tensor, starts_tensor, batch_rows, seq_len)
         probs = torch.sigmoid(model(xb, mb)).detach().cpu().numpy()
         preds.append(probs)
@@ -201,6 +190,7 @@ def fit_predict_dl(
     X_t = torch.tensor(X_all, dtype=torch.float32, device=dev)
     y_t = torch.tensor(y_all, dtype=torch.float32, device=dev)
     starts_t = torch.tensor(starts, dtype=torch.long, device=dev)
+    train_idx_t = torch.tensor(train_idx, dtype=torch.long, device=dev)
 
     model = build_dl_model(model_name, X_all.shape[1], cfg).to(dev)
     y_tr = y_all[train_idx]
@@ -209,6 +199,7 @@ def fit_predict_dl(
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=float(hp["lr"]), weight_decay=float(hp["weight_decay"])
     )
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, max_epochs))
 
     ckpt_path = Path(cfg["resolved_paths"]["checkpoints_dir"]) / f"{job_tag}__epochs.pt"
     start_epoch = 0
@@ -216,70 +207,80 @@ def fit_predict_dl(
     best_state: Dict[str, torch.Tensor] | None = None
     no_improve = 0
 
-    if ckpt_path.exists():
-        state = torch.load(ckpt_path, map_location=dev, weights_only=False)
-        model.load_state_dict(state["model"])
-        optimizer.load_state_dict(state["optimizer"])
-        start_epoch = int(state["epoch"]) + 1
-        best_auprc = float(state["best_auprc"])
-        best_state = state["best_state"]
-        no_improve = int(state["no_improve"])
+    try:
+        if ckpt_path.exists():
+            state = torch.load(ckpt_path, map_location=dev, weights_only=False)
+            model.load_state_dict(state["model"])
+            optimizer.load_state_dict(state["optimizer"])
+            if "scheduler" in state:
+                scheduler.load_state_dict(state["scheduler"])
+            start_epoch = int(state["epoch"]) + 1
+            best_auprc = float(state["best_auprc"])
+            best_state = state["best_state"]
+            no_improve = int(state["no_improve"])
 
-    g = torch.Generator().manual_seed(int(cfg["project"]["seed"]))
-    train_loader = DataLoader(
-        _RowIndexDataset(train_idx), batch_size=batch_size, shuffle=True, generator=g
-    )
-    y_val_np = y_all[val_idx]
+        g = torch.Generator(device=dev).manual_seed(int(cfg["project"]["seed"]))
+        y_val_np = y_all[val_idx]
 
-    epochs_ran = start_epoch
-    for epoch in range(start_epoch, max_epochs):
-        model.train()
-        for batch_rows in train_loader:
-            xb, mb = gather_causal_windows(X_t, starts_t, batch_rows, seq_len)
-            yb = y_t[batch_rows.to(dev)]
-            optimizer.zero_grad()
-            loss = criterion(model(xb, mb), yb)
-            loss.backward()
-            nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            optimizer.step()
+        epochs_ran = start_epoch
+        n_train = len(train_idx_t)
+        for epoch in range(start_epoch, max_epochs):
+            model.train()
+            perm = torch.randperm(n_train, device=dev, generator=g)
+            shuffled_rows = train_idx_t[perm]
+            for start in range(0, n_train, batch_size):
+                batch_rows = shuffled_rows[start : start + batch_size]
+                xb, mb = gather_causal_windows(X_t, starts_t, batch_rows, seq_len)
+                yb = y_t[batch_rows]
+                optimizer.zero_grad()
+                loss = criterion(model(xb, mb), yb)
+                loss.backward()
+                nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                optimizer.step()
+            scheduler.step()
+
+            p_val = _predict_rows(model, X_t, starts_t, val_idx, seq_len, batch_size)
+            val_auprc = (
+                float(average_precision_score(y_val_np, p_val))
+                if y_val_np.sum() > 0
+                else 0.0
+            )
+            epochs_ran = epoch + 1
+
+            if val_auprc > best_auprc:
+                best_auprc = val_auprc
+                best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+                no_improve = 0
+            else:
+                no_improve += 1
+
+            payload = {
+                "epoch": epoch,
+                "model": model.state_dict(),
+                "optimizer": optimizer.state_dict(),
+                "scheduler": scheduler.state_dict(),
+                "best_auprc": best_auprc,
+                "best_state": best_state,
+                "no_improve": no_improve,
+            }
+            atomic_write(ckpt_path, lambda tmp, obj=payload: torch.save(obj, tmp))
+
+            if no_improve >= patience:
+                break
+
+        if best_state is not None:
+            model.load_state_dict({k: v.to(dev) for k, v in best_state.items()})
 
         p_val = _predict_rows(model, X_t, starts_t, val_idx, seq_len, batch_size)
-        val_auprc = (
-            float(average_precision_score(y_val_np, p_val))
-            if y_val_np.sum() > 0
-            else 0.0
-        )
-        epochs_ran = epoch + 1
+        p_test = _predict_rows(model, X_t, starts_t, test_idx, seq_len, batch_size)
 
-        if val_auprc > best_auprc:
-            best_auprc = val_auprc
-            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
-            no_improve = 0
-        else:
-            no_improve += 1
-
-        payload = {
-            "epoch": epoch,
-            "model": model.state_dict(),
-            "optimizer": optimizer.state_dict(),
-            "best_auprc": best_auprc,
-            "best_state": best_state,
-            "no_improve": no_improve,
-        }
-        atomic_write(ckpt_path, lambda tmp, obj=payload: torch.save(obj, tmp))
-
-        if no_improve >= patience:
-            break
-
-    if best_state is not None:
-        model.load_state_dict({k: v.to(dev) for k, v in best_state.items()})
-
-    p_val = _predict_rows(model, X_t, starts_t, val_idx, seq_len, batch_size)
-    p_test = _predict_rows(model, X_t, starts_t, test_idx, seq_len, batch_size)
-
-    # Clean up epoch resume file once the full job succeeds
-    if ckpt_path.exists():
-        ckpt_path.unlink()
+        # Clean up epoch resume file once the full job succeeds
+        if ckpt_path.exists():
+            ckpt_path.unlink()
+    finally:
+        del X_t, y_t, starts_t, train_idx_t, model
+        if dev.type == "cuda" and torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
     return {
         "p_val": p_val,

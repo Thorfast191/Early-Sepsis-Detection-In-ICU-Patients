@@ -11,7 +11,7 @@ import numpy as np
 import xgboost as xgb
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import StratifiedGroupKFold
+from sklearn.model_selection import GroupShuffleSplit, StratifiedGroupKFold
 from sklearn.tree import DecisionTreeClassifier
 
 ML_MODEL_NAMES = ["decision_tree", "random_forest", "xgboost", "stacking"]
@@ -119,21 +119,40 @@ def _fit_predict_stacking(
     oof = np.zeros((len(y_tr), 3), dtype="float32")
     sgkf = StratifiedGroupKFold(n_splits=n_oof, shuffle=True, random_state=seed)
 
-    for fold_tr, fold_va in sgkf.split(X_tr, y_tr, groups_tr):
+    for fold_idx, (fold_tr, fold_va) in enumerate(sgkf.split(X_tr, y_tr, groups_tr)):
         # Sanity check: zero patient overlap between OOF train and OOF holdout fold
         assert not (set(groups_tr[fold_tr]) & set(groups_tr[fold_va])), "OOF fold patient leakage"
         dt_f = _fit_decision_tree(X_tr[fold_tr], y_tr[fold_tr], cfg)
         rf_f = _fit_random_forest(X_tr[fold_tr], y_tr[fold_tr], cfg)
-        xgb_f = _fit_xgboost(X_tr[fold_tr], y_tr[fold_tr], X_tr[fold_va], y_tr[fold_va], cfg)
+
+        # Inner patient-grouped val split inside fold_tr for XGBoost early stopping (never touch fold_va!)
+        tr_groups = groups_tr[fold_tr]
+        tr_y = y_tr[fold_tr]
+        if len(np.unique(tr_groups)) >= 5 and len(np.unique(tr_y)) == 2:
+            gss = GroupShuffleSplit(n_splits=1, test_size=0.10, random_state=seed + fold_idx)
+            inner_tr, inner_es = next(gss.split(X_tr[fold_tr], tr_y, tr_groups))
+            if len(np.unique(tr_y[inner_tr])) == 2 and len(np.unique(tr_y[inner_es])) == 2:
+                xgb_f = _fit_xgboost(
+                    X_tr[fold_tr[inner_tr]],
+                    tr_y[inner_tr],
+                    X_tr[fold_tr[inner_es]],
+                    tr_y[inner_es],
+                    cfg,
+                )
+            else:
+                xgb_f = _fit_xgboost(X_tr[fold_tr], tr_y, None, None, cfg)
+        else:
+            xgb_f = _fit_xgboost(X_tr[fold_tr], tr_y, None, None, cfg)
 
         oof[fold_va, 0] = dt_f.predict_proba(X_tr[fold_va])[:, 1]
         oof[fold_va, 1] = rf_f.predict_proba(X_tr[fold_va])[:, 1]
         oof[fold_va, 2] = xgb_f.predict_proba(X_tr[fold_va])[:, 1]
+        del dt_f, rf_f, xgb_f
 
     meta = LogisticRegression(
         C=float(hp["meta_C"]),
         max_iter=int(hp["meta_max_iter"]),
-        class_weight="balanced",
+        class_weight=None,
         random_state=seed,
     )
     meta.fit(oof, y_tr)

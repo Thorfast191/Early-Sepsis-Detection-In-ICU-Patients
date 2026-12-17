@@ -5,6 +5,7 @@ Saves a JSON checkpoint + val/test predictions parquet after every finished
 automatically skip completed work and resume cleanly.
 """
 
+import gc
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -262,6 +263,10 @@ def run_experiments(
                     f"AUPRC={rec['auprc']:.4f} | F1={rec['f1']:.4f} ({elapsed:.1f}s)"
                 )
                 records.append(rec)
+
+        if prepared is not None:
+            del prepared
+            gc.collect()
 
     return pd.DataFrame(records)
 

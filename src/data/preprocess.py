@@ -11,6 +11,7 @@ P2 percentiles with randomized tie-breaking, site-invariance screening, median i
 and StandardScaler) strictly on training patients only.
 """
 
+import gc
 import re
 import warnings
 from pathlib import Path
@@ -147,9 +148,13 @@ def fit_decay(
     return {"tau": tau, "median": median}
 
 
-def apply_decay(df: pd.DataFrame, decay: Dict[str, Dict[str, float]]) -> pd.DataFrame:
+def apply_decay(
+    df: pd.DataFrame,
+    decay: Dict[str, Dict[str, float]],
+    inplace: bool = False,
+) -> pd.DataFrame:
     """Pull stale *_last values exponentially toward the training median."""
-    out = df.copy()
+    out = df if inplace else df.copy()
     for v, tau_v in decay["tau"].items():
         col = f"{v}_last"
         if col not in out.columns:
@@ -219,29 +224,28 @@ def apply_p2_percentiles(
     df: pd.DataFrame,
     cols: List[str],
     refs: Dict[str, Dict[str, np.ndarray]],
+    inplace: bool = False,
 ) -> pd.DataFrame:
     """Map values to [0, 1] within-hospital percentiles with deterministic random tie-breaking."""
-    out = df.copy()
+    out = df if inplace else df.copy()
     hospitals = out["hospital"].astype(str).to_numpy()
     keys = _row_keys(out["patient_id"].to_numpy(), out["ICULOS"].to_numpy())
     fallback_hosp = sorted(refs.keys())[0]
+    hosp_masks = [(h, hospitals == h) for h in np.unique(hospitals)]
 
-    result = np.full((len(out), len(cols)), np.nan, dtype="float32")
-    for h in np.unique(hospitals):
-        mask = hospitals == h
-        ref_h = refs.get(h, refs[fallback_hosp])
-        for j, col in enumerate(cols):
-            ref = ref_h[col]
-            vals = out.loc[mask, col].to_numpy(dtype="float64")
+    for j, col in enumerate(cols):
+        col_out = np.full(len(out), np.nan, dtype="float32")
+        vals_all = out[col].to_numpy(dtype="float64")
+        for h, mask in hosp_masks:
+            ref = refs.get(h, refs[fallback_hosp])[col]
             if len(ref) == 0:
                 continue
+            vals = vals_all[mask]
             low = np.searchsorted(ref, vals, "left")
             high = np.searchsorted(ref, vals, "right")
             pct = (low + _row_uniform(keys[mask], j) * (high - low)) / len(ref)
-            result[mask, j] = np.where(np.isnan(vals), np.nan, pct)
-
-    for j, col in enumerate(cols):
-        out[col] = result[:, j]
+            col_out[mask] = np.where(np.isnan(vals), np.nan, pct)
+        out[col] = col_out
     return out
 
 
@@ -265,7 +269,7 @@ def feature_unit(col: str) -> str:
 def _domain_auroc(
     X: np.ndarray, is_a: np.ndarray, groups: np.ndarray, rng: np.random.Generator, n_folds: int = 3
 ) -> float:
-    if X.shape[1] == 0 or np.nanstd(X, axis=0).max() == 0:
+    if X.shape[1] == 0 or np.all(np.isnan(X)) or np.nanstd(X, axis=0).max() == 0:
         return 0.5
     n_unique_groups = len(np.unique(groups))
     k = min(n_folds, n_unique_groups)
@@ -396,7 +400,7 @@ class SplitPreprocessor:
                 max_patients=int(pp["tau_max_patients"]),
                 allowed_train_ids=allowed_train_ids,
             )
-            work = apply_decay(work, self.decay_)
+            work = apply_decay(work, self.decay_, inplace=True)
 
             # 2. Within-hospital percentile encoding for *_last, *_hsince, *_rate
             self.p2_cols_ = [
@@ -411,7 +415,7 @@ class SplitPreprocessor:
                 seed=seed,
                 allowed_train_ids=allowed_train_ids,
             )
-            work = apply_p2_percentiles(work, self.p2_cols_, self.p2_refs_)
+            work = apply_p2_percentiles(work, self.p2_cols_, self.p2_refs_, inplace=True)
 
             # 3. Site-invariance screening on novel columns only (base columns stay intact)
             base_like = set(feat_mod.BASE_FFILL_COLUMNS) | {"ICULOS"}
@@ -434,10 +438,14 @@ class SplitPreprocessor:
         if self.drop_iculos:
             drop_set.add("ICULOS")
         self.feature_names_ = [c for c in all_feat_cols if c not in drop_set]
+        if self.feature_set == "full":
+            kept_set = set(self.feature_names_)
+            self.p2_cols_ = [c for c in self.p2_cols_ if c in kept_set]
 
         # 4. Median imputation for residual NaNs (fitted on train only)
         _assert_train_only(train_ids, allowed_train_ids, "medians")
         X = work[self.feature_names_].to_numpy(dtype="float32", copy=True)
+        X[~np.isfinite(X)] = np.nan
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
             meds = np.array([np.nanmedian(X[:, j]) for j in range(X.shape[1])], dtype="float32")
@@ -454,22 +462,32 @@ class SplitPreprocessor:
             ]
             if self.scale_indices_:
                 scaler = StandardScaler()
-                X_cont = X[:, self.scale_indices_]
-                for start in range(0, len(X_cont), 100_000):
-                    scaler.partial_fit(X_cont[start : start + 100_000])
+                for start in range(0, len(X), 100_000):
+                    scaler.partial_fit(X[start : start + 100_000, self.scale_indices_])
                 self.scaler_ = scaler
 
+        del work, X
         return self
 
     def transform(self, df: pd.DataFrame) -> Tuple[np.ndarray, List[str]]:
         """Transform any split (train, val, or test) using fitted training statistics."""
-        work = df
         if self.feature_set == "full":
             assert self.decay_ is not None and self.p2_refs_ is not None
-            work = apply_decay(work, self.decay_)
-            work = apply_p2_percentiles(work, self.p2_cols_, self.p2_refs_)
+            kept_set = set(self.feature_names_)
+            extra_cols = ["patient_id", "hospital", "ICULOS"]
+            for v in self.decay_["tau"]:
+                if f"{v}_last" in kept_set:
+                    extra_cols.extend([f"{v}_last", f"{v}_hsince", f"{v}_ever"])
+            needed = list(dict.fromkeys(self.feature_names_ + [c for c in extra_cols if c in df.columns]))
+            work = df[needed].copy()
+            work = apply_decay(work, self.decay_, inplace=True)
+            work = apply_p2_percentiles(work, self.p2_cols_, self.p2_refs_, inplace=True)
+            X = work[self.feature_names_].to_numpy(dtype="float32", copy=True)
+            del work
+        else:
+            X = df[self.feature_names_].to_numpy(dtype="float32", copy=True)
 
-        X = work[self.feature_names_].to_numpy(dtype="float32", copy=True)
+        X[~np.isfinite(X)] = np.nan
         assert self.medians_ is not None
         for j in range(X.shape[1]):
             col = X[:, j]
@@ -478,7 +496,9 @@ class SplitPreprocessor:
         if self.scale and self.scaler_ is not None and self.scale_indices_:
             mean = self.scaler_.mean_.astype("float32")
             scale = np.where(self.scaler_.scale_ == 0, 1.0, self.scaler_.scale_).astype("float32")
-            X[:, self.scale_indices_] = (X[:, self.scale_indices_] - mean) / scale
+            for k, j in enumerate(self.scale_indices_):
+                X[:, j] -= mean[k]
+                X[:, j] /= scale[k]
 
         return X, list(self.feature_names_)
 
@@ -600,13 +620,17 @@ def run_preprocessing(
 
     base_feats = load_mod.restrict(feat_mod.build_base_features(grid), labels_df)
     full_feats = load_mod.restrict(
-        feat_mod.build_full_features(grid, cfg, base_df=None), labels_df
+        feat_mod.build_full_features(grid, cfg, base_df=base_feats), labels_df
     )
+    base_cols = list(base_feats.columns)
+    full_cols = list(full_feats.columns)
 
     meta_cols = feat_mod.meta_only_cols(horizons)
     meta_df = labels_df[meta_cols].reset_index(drop=True)
     base_out = pd.concat([meta_df, base_feats.reset_index(drop=True)], axis=1)
     full_out = pd.concat([meta_df, full_feats.reset_index(drop=True)], axis=1)
+    del nodup, grid, base_feats, full_feats, meta_df
+    gc.collect()
 
     splits = split_mod.make_splits(labels_df, cfg)
 
@@ -622,8 +646,8 @@ def run_preprocessing(
         label_stats=label_stats,
         bal_df=bal_df,
         splits=splits,
-        base_cols=list(base_feats.columns),
-        full_cols=list(full_feats.columns),
+        base_cols=base_cols,
+        full_cols=full_cols,
         screen_df=preview_pp.screen_report_,
         cfg=cfg,
     )

@@ -123,6 +123,55 @@ def threshold_for_f1(y: np.ndarray, p: np.ndarray) -> float:
     return float(thresholds[int(np.argmax(f1))])
 
 
+def threshold_for_utility(val_df: pd.DataFrame) -> float:
+    """Pick threshold maximizing PhysioNet 2019 normalized utility on validation patients."""
+    if "SepsisLabel" not in val_df.columns or len(val_df) == 0:
+        return 0.5
+    p_val = val_df["p"].to_numpy(dtype="float64")
+    quantiles = np.concatenate([np.linspace(0.50, 0.90, 9), np.linspace(0.91, 0.995, 16)])
+    candidates = np.unique(np.quantile(p_val, quantiles))
+    ordered = val_df[["patient_id", "ICULOS", "SepsisLabel"]].sort_values(
+        ["patient_id", "ICULOS"], kind="stable"
+    )
+    p_ord = val_df.loc[ordered.index, "p"].to_numpy(dtype="float64")
+
+    # Pre-split per-patient label arrays and precompute constant best/inaction utilities once
+    patients = []
+    best_total = 0.0
+    inaction_total = 0.0
+    for _, grp in ordered.groupby("patient_id", sort=False):
+        lbl = grp["SepsisLabel"].to_numpy()
+        n = len(lbl)
+        best_pred = np.zeros(n, dtype=int)
+        if np.any(lbl):
+            t_sep = int(np.argmax(lbl)) + 6
+            best_pred[max(0, t_sep - 12) : min(t_sep + 4, n)] = 1
+        best_total += compute_prediction_utility(lbl, best_pred)
+        inaction_total += compute_prediction_utility(lbl, np.zeros(n, dtype=int))
+        patients.append(lbl)
+
+    if best_total == inaction_total:
+        return 0.5
+
+    # Map row slices per patient
+    lengths = [len(lbl) for lbl in patients]
+    offsets = np.r_[0, np.cumsum(lengths)]
+
+    best_thr = float(candidates[0])
+    best_u = -float("inf")
+    for thr in candidates:
+        alarms = (p_ord >= thr).astype(int)
+        obs = sum(
+            compute_prediction_utility(lbl, alarms[offsets[i] : offsets[i + 1]])
+            for i, lbl in enumerate(patients)
+        )
+        norm_u = (obs - inaction_total) / (best_total - inaction_total)
+        if norm_u > best_u:
+            best_u = norm_u
+            best_thr = float(thr)
+    return best_thr
+
+
 # ---- Fast patient-level bootstrap for 95% CIs ----
 
 
@@ -167,14 +216,19 @@ def patient_bootstrap_ci(
     n_patients = len(uniques)
     rng = np.random.default_rng(seed)
 
+    # Cap chunk_size so peak weight matrix w stays under ~80 MB even on 750k cross-hospital rows
+    chunk_size = max(2, min(chunk_size, 2_000_000 // max(1, len(y))))
+
     y_bool = y.astype(bool)
     pred_spec = p >= thr_spec
     pred_f1 = p >= thr_f1
-    tp_spec_mask = (pred_spec & y_bool).astype("float64")
-    pos_mask = y_bool.astype("float64")
-    tp_f1_mask = (pred_f1 & y_bool).astype("float64")
-    fp_f1_mask = (pred_f1 & ~y_bool).astype("float64")
-    fn_f1_mask = (~pred_f1 & y_bool).astype("float64")
+
+    # Pre-aggregate binary counts per patient for O(B * n_patients) sens/F1 matrix ops
+    pt_tp_spec = np.bincount(codes, weights=(pred_spec & y_bool), minlength=n_patients)
+    pt_pos = np.bincount(codes, weights=y_bool, minlength=n_patients)
+    pt_tp_f1 = np.bincount(codes, weights=(pred_f1 & y_bool), minlength=n_patients)
+    pt_fp_f1 = np.bincount(codes, weights=(pred_f1 & ~y_bool), minlength=n_patients)
+    pt_fn_f1 = np.bincount(codes, weights=(~pred_f1 & y_bool), minlength=n_patients)
 
     sorter = _SortedScores(y, p.astype("float64"))
     reps: Dict[str, list] = {"auroc": [], "auprc": [], "sens_at_80spec": [], "f1": []}
@@ -182,15 +236,15 @@ def patient_bootstrap_ci(
     for start in range(0, n_bootstrap, chunk_size):
         b = min(chunk_size, n_bootstrap - start)
         draws = rng.integers(0, n_patients, size=(b, n_patients))
-        counts = np.stack([np.bincount(d, minlength=n_patients) for d in draws])
-        w = counts[:, codes].astype("float64")
+        counts = np.stack([np.bincount(d, minlength=n_patients) for d in draws]).astype("float64")
+        w = counts[:, codes]
 
         auroc_b, auprc_b = sorter.auc_auprc(w)
         with np.errstate(invalid="ignore", divide="ignore"):
-            sens_b = (w @ tp_spec_mask) / (w @ pos_mask)
-            tp_f1 = w @ tp_f1_mask
-            fp_f1 = w @ fp_f1_mask
-            fn_f1 = w @ fn_f1_mask
+            sens_b = (counts @ pt_tp_spec) / (counts @ pt_pos)
+            tp_f1 = counts @ pt_tp_f1
+            fp_f1 = counts @ pt_fp_f1
+            fn_f1 = counts @ pt_fn_f1
             f1_b = (2.0 * tp_f1) / (2.0 * tp_f1 + fp_f1 + fn_f1)
 
         reps["auroc"].append(auroc_b)
@@ -276,11 +330,15 @@ def evaluate_predictions(
         "test_patients": int(test_df["patient_id"].nunique()),
     }
 
-    # Official PhysioNet 2019 utility at the 6 h horizon (using F1-optimal val threshold)
+    # Official PhysioNet 2019 utility at the 6 h horizon (threshold tuned on val utility)
     if int(horizon) == 6 and "SepsisLabel" in test_df.columns:
+        thr_util = threshold_for_utility(val_df)
         util_frame = test_df[["patient_id", "ICULOS", "SepsisLabel"]].copy()
-        util_frame["alarm"] = alarm_f1
+        util_frame["alarm"] = (p_test >= thr_util).astype(int)
         metrics["physionet_utility"] = normalized_utility(util_frame)
+        metrics["thr_utility"] = thr_util
+        util_frame["alarm"] = alarm_f1
+        metrics["physionet_utility_f1thr"] = normalized_utility(util_frame)
 
     return metrics
 
@@ -625,7 +683,7 @@ def generate_figures(
 
         booster = xgb.Booster()
         booster.load_model(str(xgb_model_path))
-        # Exact TreeSHAP contributions via XGBoost native pred_contribs (or shap package)
+        # Exact TreeSHAP contributions via shap.TreeExplainer, with XGBoost native fallback
         try:
             import shap
 
@@ -633,7 +691,7 @@ def generate_figures(
             shap_vals = explainer.shap_values(X_sub)
             if isinstance(shap_vals, list):
                 shap_vals = shap_vals[-1]
-        except ImportError:
+        except Exception:
             dmat = xgb.DMatrix(X_sub, feature_names=feat_names)
             shap_vals = booster.predict(dmat, pred_contribs=True)[:, :-1]
 
